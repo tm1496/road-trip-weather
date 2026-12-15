@@ -84,7 +84,7 @@ label.f{display:flex;flex-direction:column;font-size:13px;color:var(--mute);font
 <div class="row" style="margin-top:10px">
 <label class="f">Units<select id="units"><option value="us">°F · mph · in · mi</option><option value="si">°C · km/h · mm · km</option></select></label>
 <label class="f">Auto-refresh forecasts<select id="every"><option value="0">Off</option><option value="30">Every 30 min</option><option value="60">Every hour</option><option value="180">Every 3 hours</option></select></label>
-<label class="tog" style="align-self:flex-end"><input type="checkbox" id="notify">Alert me if it gets worse</label>
+<label class="tog" style="align-self:flex-end"><input type="checkbox" id="notify">Alert me when ratings change</label>
 </div>
 </fieldset>
 
@@ -669,9 +669,11 @@ async function refreshWx(manual, inPlan) {
   save(); busy = false;
   setStatus(failed ? `Weather service problem for ${failed} checkpoints (${lastErr}). Showing the last forecast for those.` : (full ? '' : 'Auto-refresh checked your chosen routes; tap Refresh forecasts to also update alternates.'));
   render();
-  const worse = changes.filter(c => c.worse);
-  if (worse.length && prefs.notify && 'Notification' in window && Notification.permission === 'granted') {
-    const title = `${cur.name}: weather got worse`, opt = { body: worse.slice(0, 3).map(c => c.text).join('\n'), icon: 'icon-192.png', tag: 'wx-' + cur.id };
+  const worse = changes.filter(c => c.worse), better = changes.filter(c => !c.worse);
+  if (changes.length && prefs.notify && 'Notification' in window && Notification.permission === 'granted') {
+    const title = !better.length ? `${cur.name}: weather got worse` : !worse.length ? `${cur.name}: weather improved` : `${cur.name}: ${worse.length} worse, ${better.length} better`;
+    const lines = [...worse.map(c => 'Worse: ' + c.text), ...better.map(c => 'Better: ' + c.text)];
+    const opt = { body: lines.slice(0, 4).join('\n') + (lines.length > 4 ? `\n+${lines.length - 4} more` : ''), icon: 'icon-192.png', tag: 'wx-' + cur.id };
     try { const reg = swReg || await navigator.serviceWorker?.getRegistration?.(); if (reg) await reg.showNotification(title, opt); else new Notification(title, opt); } catch (e) { }
   }
 }
@@ -690,7 +692,7 @@ function render() {
   if (cur.changes?.list?.length) {
     const w = cur.changes.list.filter(c => c.worse).length, b = cur.changes.list.length - w;
     ch.hidden = false;
-    ch.innerHTML = `<strong>Forecast changed at ${esc(fmt(cur.changes.at, LOCALTZ))}: ${w} checkpoint${w === 1 ? '' : 's'} worse, ${b} better.</strong><ul>${cur.changes.list.slice(0, 6).map(c => `<li>${c.worse ? '▲' : '▼'} ${esc(c.text)}</li>`).join('')}</ul>`;
+    ch.innerHTML = `<strong>Forecast changed at ${esc(fmt(cur.changes.at, LOCALTZ))}: ${w} checkpoint${w === 1 ? '' : 's'} worse, ${b} better.</strong><ul>${[...cur.changes.list.filter(c => c.worse), ...cur.changes.list.filter(c => !c.worse)].slice(0, 6).map(c => `<li><b>${c.worse ? 'Worse' : 'Better'}:</b> ${esc(c.text)}</li>`).join('')}</ul>`;
   } else ch.hidden = true;
 
   renderChecked();
