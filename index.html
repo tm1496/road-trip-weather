@@ -1,0 +1,851 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Road trip weather planner</title>
+<meta name="claude:search" content="A road trip planner that routes up to ten stops with alternate routes and checks the weather forecast at every half hour of driving. Each checkpoint is rated clear, mild, moderate or severe and colored green, yellow, orange or red on a map and timeline. Trips are saved and forecasts refresh automatically to track changes.">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#101418">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Trip Weather">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#101418);--ink:light-dark(#101418,#e9edf1);--mute:light-dark(#5b6670,#9aa6b2);--line:light-dark(#e3e7eb,#262d35);--card:light-dark(#f5f7f9,#171d23);--acc:#ffd84a;--g:#1f9d55;--y:#f2c200;--o:#f07c00;--r:#d62828;--na:#9aa3ad}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Manrope,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{line-height:1.1;margin:0}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:var(--card);border-radius:10px;min-height:44px;padding:0 14px;font-weight:600}
+button.pri{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #0a5cff;outline-offset:2px}
+input,select,textarea{font-size:16px;border:1px solid var(--line);background:var(--bg);border-radius:10px;min-height:44px;padding:0 10px}
+.scroll{overflow-x:auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0!important;padding:3px 0!important;padding-inline-start:8em!important;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<style>
+.app{display:grid;grid-template-columns:minmax(0,1fr)}
+#mapwrap{position:relative;height:44vh;min-height:280px;border-bottom:1px solid var(--line)}
+#map{position:absolute;inset:0;background:var(--card)}
+.legend{position:absolute;left:10px;bottom:10px;z-index:500;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:6px 10px;display:flex;gap:12px;flex-wrap:wrap;font-size:13px;font-weight:600}
+.legend i,.dot{display:inline-block;width:12px;height:12px;border-radius:50%;vertical-align:-1px;margin-right:5px}
+#panel{padding:18px 16px 60px;max-width:760px;width:100%;margin:0 auto}
+@media(min-width:980px){.app{grid-template-columns:minmax(0,1fr) minmax(0,1.15fr)}#mapwrap{order:2;position:sticky;top:0;height:100vh;border:0;border-left:1px solid var(--line)}#panel{order:1}}
+header.top{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+header.top h1{font-size:clamp(28px,4vw,40px);font-weight:800;letter-spacing:-.02em}
+#checked{font-size:14px;color:var(--mute);margin:4px 0 0}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.tripbar{margin-bottom:12px}
+.tripbar select{flex:1 1 180px}
+#tname{flex:1 1 100%;font-weight:700;font-size:18px}
+fieldset{border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin:0 0 14px}
+legend{font-weight:700;padding:0 6px}
+.tog{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:999px;cursor:pointer;font-weight:600;font-size:15px}
+.tog input{width:18px;height:18px;min-height:0;accent-color:var(--ink)}
+.tog:has(input:checked){background:var(--ink);color:var(--bg)}
+label.f{display:flex;flex-direction:column;font-size:13px;color:var(--mute);font-weight:600;gap:3px}
+</style>
+<main class="app">
+<section id="mapwrap"><div id="map" role="region" aria-label="Route map"></div>
+<div class="legend"><span><i style="background:var(--g)"></i>Clear</span><span><i style="background:var(--y)"></i>Mild</span><span><i style="background:var(--o)"></i>Moderate</span><span><i style="background:var(--r)"></i>Severe</span><span><i style="background:var(--na)"></i>No forecast yet</span></div>
+</section>
+
+<section id="panel">
+<header class="top">
+<div><h1>Road trip weather</h1><p id="checked">Forecasts not checked yet</p></div>
+<button id="refresh">Refresh forecasts</button>
+</header>
+
+<div class="row tripbar">
+<select id="trips" aria-label="Saved trips"></select>
+<button id="new">New trip</button>
+<button id="del">Delete</button>
+<button id="io">Export / import</button>
+<input id="tname" aria-label="Trip name" placeholder="Trip name">
+</div>
+
+<fieldset><legend>Route options</legend>
+<div class="row">
+<label class="tog"><input type="checkbox" id="av-toll">Avoid tolls</label>
+<label class="tog"><input type="checkbox" id="av-motorway">Avoid highways</label>
+<label class="tog"><input type="checkbox" id="av-ferry">Avoid ferries</label>
+</div>
+<div class="row" style="margin-top:10px">
+<label class="f">Units<select id="units"><option value="us">°F · mph · in · mi</option><option value="si">°C · km/h · mm · km</option></select></label>
+<label class="f">Auto-refresh forecasts<select id="every"><option value="0">Off</option><option value="15">Every 15 min</option><option value="30">Every 30 min</option><option value="60">Every hour</option><option value="180">Every 3 hours</option></select></label>
+<label class="tog" style="align-self:flex-end"><input type="checkbox" id="notify">Alert me if it gets worse</label>
+</div>
+</fieldset>
+
+<style>
+#stops{display:grid;gap:10px;margin-bottom:12px}
+.stop{border:1px solid var(--line);border-radius:14px;padding:10px 12px;background:var(--card)}
+.stop .hd{display:flex;gap:8px;align-items:center;position:relative}
+.num{flex:none;width:30px;height:30px;border-radius:50%;background:var(--ink);color:var(--bg);display:grid;place-items:center;font-weight:800;font-size:14px}
+.stop .hd input{flex:1;background:var(--bg)}
+.ib{min-width:44px;padding:0;font-size:18px;line-height:1}
+.sug{position:absolute;left:38px;right:0;top:100%;z-index:900;margin:4px 0 0;padding:4px;list-style:none;background:var(--bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.18)}
+.sug button{display:block;width:100%;text-align:left;border:0;background:none;font-weight:500;padding:8px 10px;min-height:44px}
+.sug button:hover,.sug button:focus{background:var(--card)}
+.when{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 0 38px;align-items:flex-end}
+.when .f{flex:1 1 130px}
+.when input{width:100%}
+.mv{display:flex;gap:6px;margin-left:auto}
+.meta{margin:6px 0 0 38px;font-size:14px;color:var(--mute)}
+@media(max-width:600px){.when,.meta{margin-left:0}.when>button{flex:1 1 auto}#panel{padding:14px 12px calc(60px + env(safe-area-inset-bottom))}.tripbar button{flex:1 1 auto}}
+.warn{color:var(--r);font-weight:700}
+.sample{font-size:13px;color:var(--mute);margin:-4px 0 10px}
+#plan{width:100%;font-size:17px;min-height:52px}
+#status{min-height:24px;font-size:14px;color:var(--mute);margin:8px 0}
+</style>
+<p class="sample" id="samplenote" hidden>Sample trip: replace the stops with your own.</p>
+<div id="stops"></div>
+<div class="row" style="margin-bottom:10px"><button id="add">+ Add stop</button><span id="count" style="font-size:14px;color:var(--mute)"></span></div>
+<button id="plan" class="pri">Plan trip &amp; check weather</button>
+<div id="status" role="status" aria-live="polite"></div>
+
+<style>
+#changes{border-radius:14px;padding:12px 14px;margin:0 0 14px;background:var(--acc);color:#101418}
+#changes ul{margin:6px 0 0;padding-left:18px}
+.outlook{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 16px;align-items:center;padding:16px 0;border-top:2px solid var(--ink);margin-bottom:6px}
+.outlook .big{font-size:40px;font-weight:800;line-height:1;grid-row:span 2}
+.outlook p{margin:0;color:var(--mute);font-size:14px}
+.bar{display:flex;height:12px;border-radius:6px;overflow:hidden;background:var(--line)}
+.bar span{height:100%}
+.leg{border-top:1px solid var(--line);padding:18px 0}
+.leg h3{font-size:22px;font-weight:800}
+.leg .sub{color:var(--mute);font-size:14px;margin:4px 0 10px}
+.opts{display:grid;gap:8px}
+.opt{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 10px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:10px 12px;cursor:pointer}
+.opt:has(input:checked){border:2px solid var(--ink);padding:9px 11px}
+.opt input{width:20px;height:20px;min-height:0;accent-color:var(--ink);grid-row:span 2}
+.opt .t{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline}
+.opt .via{color:var(--mute);font-size:14px}
+.tag{font-size:12px;font-weight:800;padding:2px 8px;border-radius:999px;background:var(--acc);color:#101418}
+.chip{font-size:12px;font-weight:800;padding:2px 8px;border-radius:999px;color:#fff;white-space:nowrap}
+.tl{display:flex;align-items:flex-start;gap:4px;overflow-x:auto;padding:12px 0 6px;scroll-snap-type:x proximity}
+.tl button{flex:none;width:66px;min-height:0;padding:0;border:0;background:none;text-align:center;scroll-snap-align:start;font-weight:600}
+.tl b{display:block;height:34px;border-radius:8px;margin-bottom:4px;color:#fff;font-size:13px;line-height:34px}
+.tl small{display:block;font-size:13px;color:var(--mute);line-height:1.2}
+.tl .now b{outline:3px solid var(--ink);outline-offset:1px}
+details{margin-top:8px}
+summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:center}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:13px;color:var(--mute)}
+.lacts{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.lacts button{min-height:40px;font-size:14px}
+</style>
+<div id="changes" hidden></div>
+<div id="results"></div>
+
+<style>
+.crit{border-top:1px solid var(--line);margin-top:10px;padding-top:6px;font-size:14px}
+.crit td:first-child{white-space:nowrap;font-weight:700}
+.foot{font-size:13px;color:var(--mute);margin-top:20px}
+.foot a{color:inherit}
+dialog{border:1px solid var(--line);border-radius:14px;background:var(--bg);color:var(--ink);width:min(560px,94vw);padding:16px}
+dialog textarea{width:100%;height:200px;padding:8px;font:13px/1.4 ui-monospace,monospace}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:2000;background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-weight:600;max-width:92vw}
+</style>
+<details class="crit"><summary>How weather is rated</summary>
+<p>Each checkpoint (every 30 minutes of driving, plus arrival) gets the worst rating triggered by the forecast for the hour around it.</p>
+<div class="scroll"><table>
+<thead><tr><th>Rating</th><th>Any of these</th></tr></thead>
+<tbody>
+<tr><td><span class="dot" style="background:var(--r)"></span>Severe</td><td>Thunderstorms, freezing rain, heavy snow (≥0.4 in/hr), heavy rain (≥0.3 in/hr), gusts ≥50 mph, visibility under ¼ mile</td></tr>
+<tr><td><span class="dot" style="background:var(--o)"></span>Moderate</td><td>Moderate rain (≥0.1 in/hr), any accumulating snow, freezing drizzle, rain near freezing (ice risk), fog, gusts 35–49 mph, visibility under 1 mile</td></tr>
+<tr><td><span class="dot" style="background:var(--y)"></span>Mild</td><td>Drizzle or light rain, flurries, gusts 25–34 mph, visibility under 3 miles, temperatures below 0 °F or above 105 °F</td></tr>
+<tr><td><span class="dot" style="background:var(--g)"></span>Clear</td><td>None of the above (clouds alone don't count)</td></tr>
+</tbody></table></div>
+<p>Forecasts reach about 16 days ahead. Checkpoints further out show grey and fill in automatically as the date gets closer.</p>
+</details>
+<p class="foot">Routing: <a href="https://project-osrm.org">OSRM</a> and <a href="https://valhalla1.openstreetmap.de">FOSSGIS Valhalla</a>. Weather: <a href="https://open-meteo.com">Open-Meteo</a>. Places: <a href="https://photon.komoot.io">Photon</a>. Map © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors. Drive times don't include live traffic.</p>
+</section>
+</main>
+
+<dialog id="dlg">
+<h3 style="margin-bottom:8px">Export or import trips</h3>
+<p style="font-size:14px;color:var(--mute);margin:0 0 8px">Copy this to move your trips to another browser, or paste trips here and press Import.</p>
+<textarea id="iotext" spellcheck="false"></textarea>
+<div class="row" style="margin-top:10px"><button id="copy">Copy</button><button id="dl">Download file</button><button id="imp" class="pri">Import</button><button id="close">Close</button></div>
+</dialog>
+<div id="toast" hidden></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const LV = ['Clear','Mild','Moderate','Severe'];
+const HEX = ['#1f9d55','#f2c200','#f07c00','#d62828'], GREY = '#9aa3ad';
+const TXT = ['#fff','#101418','#101418','#fff'];
+const MAXSTOPS = 10, HALF = 1800;
+const LOCALTZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }
+};
+
+/* ---------- time helpers ---------- */
+const pad = n => String(n).padStart(2, '0');
+const isoLocal = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+const addDays = (iso, n) => { const [y, m, d] = iso.split('-').map(Number); return isoLocal(new Date(y, m - 1, d + n)); };
+const isoUTC = ms => new Date(ms).toISOString().slice(0, 10);
+function partsIn(tz, ms) {
+  const o = {};
+  new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    .formatToParts(new Date(ms)).forEach(p => o[p.type] = p.value);
+  return o;
+}
+function tzOffset(tz, ms) {
+  const o = partsIn(tz, ms);
+  return Date.UTC(+o.year, o.month - 1, +o.day, +o.hour % 24, +o.minute, +o.second) - Math.floor(ms / 1000) * 1000;
+}
+function wallToEpoch(date, time, tz) {
+  const [y, m, d] = date.split('-').map(Number), [h, mi] = (time || '08:00').split(':').map(Number);
+  const guess = Date.UTC(y, m - 1, d, h, mi);
+  let t = guess - tzOffset(tz, guess);
+  return guess - tzOffset(tz, t);
+}
+function nowIn(tz) { const o = partsIn(tz, Date.now()); return { date: `${o.year}-${o.month}-${o.day}`, time: `${pad(+o.hour % 24)}:${o.minute}` }; }
+function fmt(ms, tz, long) {
+  const opt = long ? { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' } : { hour: 'numeric', minute: '2-digit' };
+  try { return new Intl.DateTimeFormat('en-US', { ...opt, timeZone: tz || LOCALTZ }).format(ms); }
+  catch (e) { return new Intl.DateTimeFormat('en-US', opt).format(ms); }
+}
+const fmtDay = (ms, tz) => { try { return new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: tz || LOCALTZ }).format(ms); } catch (e) { return ''; } };
+function fmtDur(s) { const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return h ? (m ? `${h} h ${m} min` : `${h} h`) : `${m} min`; }
+
+/* ---------- units ---------- */
+const U = () => cur.units === 'si';
+const dist = m => U() ? `${Math.round(m / 1000).toLocaleString()} km` : `${Math.round(m / 1609.34).toLocaleString()} mi`;
+const temp = c => c == null ? '–' : U() ? `${Math.round(c)}°C` : `${Math.round(c * 9 / 5 + 32)}°F`;
+const wind = k => k == null ? '–' : U() ? `${Math.round(k)} km/h` : `${Math.round(k * 0.621371)} mph`;
+const rain = mm => mm == null ? '–' : U() ? `${mm.toFixed(1)} mm` : `${(mm / 25.4).toFixed(2)} in`;
+const snowA = cm => U() ? `${cm.toFixed(1)} cm` : `${(cm / 2.54).toFixed(1)} in`;
+const visT = m => m == null ? '–' : U() ? (m >= 10000 ? '10+ km' : `${(m / 1000).toFixed(1)} km`) : (m >= 16000 ? '10+ mi' : `${(m / 1609.34).toFixed(1)} mi`);
+
+/* ---------- geo helpers ---------- */
+function hav(a, b) {
+  const R = 6371000, r = Math.PI / 180, dLa = (b[0] - a[0]) * r, dLo = (b[1] - a[1]) * r;
+  const x = Math.sin(dLa / 2) ** 2 + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin(dLo / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(x));
+}
+function dec6(str) {
+  let i = 0, lat = 0, lon = 0; const out = [];
+  while (i < str.length) {
+    for (const k of [0, 1]) {
+      let b, s = 0, r = 0;
+      do { b = str.charCodeAt(i++) - 63; r |= (b & 31) << s; s += 5; } while (b >= 32);
+      const d = (r & 1) ? ~(r >> 1) : (r >> 1);
+      if (k === 0) lat += d; else lon += d;
+    }
+    out.push([lat / 1e6, lon / 1e6]);
+  }
+  return out;
+}
+function withDist(g) { let d = 0; g[0][3] = 0; for (let i = 1; i < g.length; i++) { d += hav(g[i - 1], g[i]); g[i][3] = d; } return g; }
+function sampleRoute(g, dur) {
+  const out = []; let j = 0; const last = g[g.length - 1];
+  const at = o => {
+    while (j < g.length - 2 && g[j + 1][2] < o) j++;
+    const A = g[j], B = g[j + 1] || A;
+    let f = B[2] > A[2] ? (o - A[2]) / (B[2] - A[2]) : 0; f = Math.max(0, Math.min(1, f));
+    return { lat: A[0] + (B[0] - A[0]) * f, lon: A[1] + (B[1] - A[1]) * f, d: A[3] + (B[3] - A[3]) * f };
+  };
+  for (let o = 0; o < dur; o += HALF) out.push({ o, ...at(Math.min(o, last[2])) });
+  out.push({ o: dur, lat: last[0], lon: last[1], d: last[3], end: true });
+  return out;
+}
+function decimate(g, n) {
+  const step = Math.max(1, Math.ceil(g.length / n)), out = [];
+  for (let i = 0; i < g.length; i++) if (i % step === 0 || i === g.length - 1) out.push([+g[i][0].toFixed(5), +g[i][1].toFixed(5), Math.round(g[i][2])]);
+  return out;
+}
+
+/* ---------- network ---------- */
+async function getJSON(url, ms = 30000) {
+  const ac = new AbortController(), to = setTimeout(() => ac.abort(), ms);
+  try {
+    const res = await fetch(url, { signal: ac.signal });
+    const j = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(j?.reason || j?.message || j?.error || `HTTP ${res.status}`);
+    return j;
+  } catch (e) {
+    if (e.name === 'AbortError') throw new Error('The service took too long to answer.');
+    if (e instanceof TypeError) throw new Error('Network error: check your connection.');
+    throw e;
+  } finally { clearTimeout(to); }
+}
+
+async function geocode(q) {
+  const m = q.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
+  if (m) return [{ label: `${(+m[1]).toFixed(4)}, ${(+m[2]).toFixed(4)}`, lat: +m[1], lon: +m[2] }];
+  try {
+    const j = await getJSON(`https://photon.komoot.io/api/?limit=6&lang=en&q=${encodeURIComponent(q)}`, 12000);
+    const r = (j.features || []).map(f => {
+      const p = f.properties;
+      const street = p.street ? (p.housenumber ? p.housenumber + ' ' : '') + p.street : '';
+      const parts = [p.name, street, p.city !== p.name ? p.city : '', p.state !== p.name ? p.state : '', p.countrycode === 'US' ? '' : p.country].filter(Boolean);
+      return { label: [...new Set(parts)].join(', '), lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0] };
+    });
+    if (r.length) return r;
+  } catch (e) { /* fall through */ }
+  const j = await getJSON(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&q=${encodeURIComponent(q)}`, 12000);
+  return j.map(x => ({ label: x.display_name.split(', ').slice(0, 4).join(', '), lat: +x.lat, lon: +x.lon }));
+}
+
+async function osrm(a, b, av) {
+  const ex = ['toll', 'motorway', 'ferry'].filter(k => av[k]);
+  const u = `https://router.project-osrm.org/route/v1/driving/${a.lon},${a.lat};${b.lon},${b.lat}?alternatives=3&steps=true&overview=full&geometries=geojson&annotations=duration` + (ex.length ? '&exclude=' + ex.join(',') : '');
+  const r = await getJSON(u);
+  if (r.code !== 'Ok') throw new Error(r.message || r.code);
+  return r.routes.map(rt => {
+    const c = rt.geometry.coordinates, du = rt.legs[0].annotation?.duration || [];
+    let t = 0; const g = [[c[0][1], c[0][0], 0]];
+    for (let i = 1; i < c.length; i++) { t += du[i - 1] || 0; g.push([c[i][1], c[i][0], t]); }
+    const f = t ? rt.duration / t : 1; g.forEach(p => p[2] *= f);
+    return { prov: 'OSRM', dur: rt.duration, dist: rt.distance, via: rt.legs[0].summary || '', g };
+  });
+}
+
+async function valhalla(a, b, av) {
+  const q = { locations: [{ lat: a.lat, lon: a.lon }, { lat: b.lat, lon: b.lon }], costing: 'auto',
+    costing_options: { auto: { use_tolls: av.toll ? 0 : 0.5, use_highways: av.motorway ? 0 : 1, use_ferry: av.ferry ? 0 : 0.5 } },
+    alternates: 2, directions_options: { units: 'kilometers' } };
+  const r = await getJSON('https://valhalla1.openstreetmap.de/route?json=' + encodeURIComponent(JSON.stringify(q)));
+  const trips = [r.trip, ...(r.alternates || []).map(x => x.trip)].filter(Boolean);
+  return trips.map(tr => {
+    const L = tr.legs[0], c = dec6(L.shape), g = c.map(p => [p[0], p[1], 0]);
+    const byName = {};
+    for (const m of L.maneuvers) {
+      const b0 = m.begin_shape_index, e = m.end_shape_index;
+      (m.street_names || []).slice(0, 1).forEach(n => byName[n] = (byName[n] || 0) + (m.length || 0));
+      if (e <= b0) continue;
+      const ds = []; let tot = 0;
+      for (let i = b0 + 1; i <= e; i++) { const d = hav(c[i - 1], c[i]); ds.push(d); tot += d; }
+      let acc = g[b0][2];
+      for (let i = b0 + 1; i <= e; i++) { acc += tot ? m.time * ds[i - b0 - 1] / tot : 0; g[i][2] = acc; }
+    }
+    for (let i = 1; i < g.length; i++) if (g[i][2] < g[i - 1][2]) g[i][2] = g[i - 1][2];
+    const via = Object.entries(byName).sort((x, y) => y[1] - x[1]).slice(0, 2).map(x => x[0]).join(', ');
+    return { prov: 'Valhalla', dur: tr.summary.time, dist: tr.summary.length * 1000, via, g };
+  });
+}
+
+const routeCache = new Map();
+async function findRoutes(a, b, av, key) {
+  if (routeCache.has(key)) return JSON.parse(JSON.stringify(routeCache.get(key)));
+  const [o, v] = await Promise.allSettled([osrm(a, b, av), valhalla(a, b, av)]);
+  let list = [];
+  if (o.status === 'fulfilled') list.push(...o.value);
+  if (v.status === 'fulfilled') for (const r of v.value) if (!list.some(x => Math.abs(x.dist - r.dist) / x.dist < 0.03)) list.push(r);
+  if (!list.length) throw new Error(`No route found from ${a.name} to ${b.name}. ${(o.reason || v.reason)?.message || ''}`);
+  list.sort((x, y) => x.dur - y.dur);
+  list = list.slice(0, 4).map(r => { withDist(r.g); return { prov: r.prov, dur: r.dur, dist: r.dist, via: r.via, pts: sampleRoute(r.g, r.dur), g: decimate(r.g, 450), wx: [] }; });
+  routeCache.set(key, JSON.parse(JSON.stringify(list)));
+  return list;
+}
+
+async function ensureTZ(stops) {
+  const need = stops.filter(s => !s.tz && s.lat != null);
+  if (!need.length) return;
+  try {
+    const j = await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${need.map(s => s.lat.toFixed(4))}&longitude=${need.map(s => s.lon.toFixed(4))}&timezone=auto&current=temperature_2m&forecast_days=1`);
+    (Array.isArray(j) ? j : [j]).forEach((r, i) => need[i].tz = r.timezone);
+  } catch (e) { need.forEach(s => s.tz = LOCALTZ); }
+}
+
+/* ---------- weather rating ---------- */
+const WMO = {0:'Clear',1:'Mostly clear',2:'Partly cloudy',3:'Overcast',45:'Fog',48:'Freezing fog',51:'Light drizzle',53:'Drizzle',55:'Heavy drizzle',56:'Freezing drizzle',57:'Freezing drizzle',61:'Light rain',63:'Rain',65:'Heavy rain',66:'Freezing rain',67:'Heavy freezing rain',71:'Light snow',73:'Snow',75:'Heavy snow',77:'Snow grains',80:'Rain showers',81:'Heavy showers',82:'Violent showers',85:'Snow showers',86:'Heavy snow showers',95:'Thunderstorm',96:'Thunderstorm, hail',99:'Severe thunderstorm, hail'};
+const CODE_LV = { 95: [3, 'Thunderstorms'], 96: [3, 'Thunderstorms with hail'], 99: [3, 'Thunderstorms with hail'], 66: [3, 'Freezing rain'], 67: [3, 'Freezing rain'], 75: [3, 'Heavy snow'], 86: [3, 'Heavy snow showers'], 65: [3, 'Heavy rain'], 82: [3, 'Violent rain showers'],
+  73: [2, 'Snow'], 85: [2, 'Snow showers'], 71: [2, 'Light snow'], 77: [2, 'Snow grains'], 56: [2, 'Freezing drizzle'], 57: [2, 'Freezing drizzle'], 63: [2, 'Rain'], 81: [2, 'Heavy showers'], 45: [2, 'Fog'], 48: [2, 'Freezing fog'],
+  61: [1, 'Light rain'], 80: [1, 'Rain showers'], 51: [1, 'Drizzle'], 53: [1, 'Drizzle'], 55: [1, 'Drizzle'] };
+function rate(w) {
+  let lvl = 0; const why = [];
+  const up = (l, r) => { if (l > lvl) lvl = l; if (l) why.push([l, r]); };
+  const c = CODE_LV[w.code]; if (c) up(c[0], c[1]);
+  const sn = w.snow || 0, pr = w.prcp || 0, g = w.gust, v = w.vis, t = w.temp;
+  if (sn >= 1) up(3, 'Snow ≥ 0.4 in/hr'); else if (sn >= 0.2) up(2, 'Accumulating snow'); else if (sn > 0) up(1, 'Flurries');
+  if (pr >= 7.6) up(3, 'Heavy precipitation'); else if (pr >= 2.5) up(2, 'Steady precipitation'); else if (pr >= 0.3) up(1, 'Light precipitation');
+  if (pr >= 0.2 && sn === 0 && t != null && t <= 1 && t >= -4) up(2, 'Rain near freezing (ice risk)');
+  if (g != null) { if (g >= 80) up(3, 'Damaging wind gusts'); else if (g >= 56) up(2, 'Strong wind gusts'); else if (g >= 40) up(1, 'Gusty wind'); }
+  if (v != null) { if (v < 400) up(3, 'Near-zero visibility'); else if (v < 1600) up(2, 'Low visibility'); else if (v < 4800) up(1, 'Reduced visibility'); }
+  if (t != null) { if (t <= -17.8) up(1, 'Extreme cold'); else if (t >= 40.5) up(1, 'Extreme heat'); }
+  const seen = new Set();
+  return { lvl, why: why.sort((a, b) => b[0] - a[0]).filter(x => !seen.has(x[1]) && seen.add(x[1])).map(x => x[1]) };
+}
+function pick(h, ts) {
+  const T = h.time; let k = -1;
+  for (let i = 0; i < T.length; i++) { if (T[i] <= ts) k = i; else break; }
+  if (k < 0) return null;
+  const k2 = Math.min(k + 1, T.length - 1), f = T[k2] > T[k] ? (ts - T[k]) / (T[k2] - T[k]) : 0;
+  const two = n => [h[n]?.[k], h[n]?.[k2]].filter(x => x != null);
+  const mx = n => { const a = two(n); return a.length ? Math.max(...a) : null; };
+  const mn = n => { const a = two(n); return a.length ? Math.min(...a) : null; };
+  const lin = n => { const a = h[n]?.[k], b = h[n]?.[k2]; return a == null ? b ?? null : b == null ? a : a + (b - a) * f; };
+  const cA = h.weather_code[k], cB = h.weather_code[k2];
+  const sev = x => (CODE_LV[x]?.[0] ?? 0) * 100 + (x ?? 0);
+  const w = { code: sev(cA) >= sev(cB) ? cA : cB, temp: lin('temperature_2m'), prcp: mx('precipitation'), snow: mx('snowfall'), pp: mx('precipitation_probability'), wind: lin('wind_speed_10m'), gust: mx('wind_gusts_10m'), vis: mn('visibility') };
+  if (w.code == null) return null;
+  return { ...w, ...rate(w) };
+}
+
+/* ---------- state ---------- */
+const uid = () => Math.random().toString(36).slice(2, 9);
+const newStop = (q = '', lat = null, lon = null, date = '', time = '08:00', tz = null) => ({ id: uid(), q, name: q, lat, lon, tz, date, time });
+function sampleTrip() {
+  const d = addDays(isoLocal(new Date()), 1);
+  return { id: uid(), name: 'Southwest loop', sample: true, units: 'us', avoid: { toll: false, motorway: false, ferry: false },
+    stops: [newStop('Los Angeles, CA', 34.0522, -118.2437, d, '07:00', 'America/Los_Angeles'), newStop('Las Vegas, NV', 36.1699, -115.1398, addDays(d, 1), '09:00', 'America/Los_Angeles'),
+      newStop('Springdale, UT (Zion)', 37.1889, -112.9986, addDays(d, 3), '08:00', 'America/Denver'), newStop('Denver, CO', 39.7392, -104.9903, '', '08:00', 'America/Denver')],
+    legs: [], checked: null, changes: null };
+}
+function blankTrip() {
+  const d = addDays(isoLocal(new Date()), 1);
+  return { id: uid(), name: 'New trip', units: cur?.units || 'us', avoid: { toll: false, motorway: false, ferry: false }, stops: [newStop('', null, null, d), newStop('')], legs: [], checked: null, changes: null };
+}
+let trips = store.get('rtw.trips', {});
+let prefs = store.get('rtw.prefs', { every: 30, notify: false, current: null });
+let cur = trips[prefs.current] || Object.values(trips)[0];
+if (!cur) { cur = sampleTrip(); trips[cur.id] = cur; }
+let busy = false, fitNext = true, warnedFull = false;
+
+function save() {
+  trips[cur.id] = cur; prefs.current = cur.id;
+  if (!store.set('rtw.trips', trips) && !warnedFull) { warnedFull = true; toast('Browser storage is full: delete old trips to keep saving.'); }
+  store.set('rtw.prefs', prefs);
+}
+const legKey = i => { const a = cur.stops[i], b = cur.stops[i + 1]; return `${a.lat?.toFixed(5)},${a.lon?.toFixed(5)}>${b.lat?.toFixed(5)},${b.lon?.toFixed(5)}|${['toll', 'motorway', 'ferry'].filter(k => cur.avoid[k]).join(',')}`; };
+const depMs = i => { const s = cur.stops[i]; return s.date ? wallToEpoch(s.date, s.time, s.tz || LOCALTZ) : null; };
+const selRoute = i => { const L = cur.legs[i]; return L?.routes?.[L.sel] || null; };
+
+/* ---------- UI: toast/status ---------- */
+let tt;
+function toast(m) { const t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(tt); tt = setTimeout(() => t.hidden = true, 5000); }
+const setStatus = m => $('#status').textContent = m;
+
+/* ---------- UI: trip bar & options ---------- */
+function renderTripBar() {
+  $('#trips').innerHTML = Object.values(trips).map(t => `<option value="${esc(t.id)}"${t.id === cur.id ? ' selected' : ''}>${esc(t.name || 'Untitled trip')}</option>`).join('');
+  $('#tname').value = cur.name || '';
+  ['toll', 'motorway', 'ferry'].forEach(k => $('#av-' + k).checked = !!cur.avoid[k]);
+  $('#units').value = cur.units; $('#every').value = String(prefs.every); $('#notify').checked = !!prefs.notify;
+  $('#samplenote').hidden = !cur.sample;
+}
+
+/* ---------- UI: stops editor ---------- */
+function renderStops() {
+  const n = cur.stops.length;
+  $('#stops').innerHTML = cur.stops.map((s, i) => `
+  <div class="stop" data-i="${i}">
+    <div class="hd">
+      <span class="num">${i + 1}</span>
+      <input data-k="q" value="${esc(s.name || s.q)}" placeholder="${i === 0 ? 'Start: city, address or place' : i === n - 1 ? 'Final destination' : 'Stop ' + (i + 1)}" aria-label="Stop ${i + 1} place" autocomplete="off">
+      ${i === 0 ? '<button class="ib" data-a="me" title="Use my location" aria-label="Use my location">◎</button>' : ''}
+      <ul class="sug" hidden></ul>
+    </div>
+    ${i > 0 ? `<div class="meta" data-arr="${i}"></div>` : ''}
+    <div class="when">
+      ${i < n - 1 ? `<label class="f">Depart date<input type="date" data-k="date" value="${esc(s.date)}"></label>
+      <label class="f">Start time<input type="time" data-k="time" value="${esc(s.time)}"></label>
+      <button data-a="now">Leave now</button>` : ''}
+      <span class="mv">
+        <button class="ib" data-a="up" aria-label="Move stop ${i + 1} up"${i === 0 ? ' disabled' : ''}>↑</button>
+        <button class="ib" data-a="down" aria-label="Move stop ${i + 1} down"${i === n - 1 ? ' disabled' : ''}>↓</button>
+        <button class="ib" data-a="rm" aria-label="Remove stop ${i + 1}"${n <= 2 ? ' disabled' : ''}>×</button>
+      </span>
+    </div>
+  </div>`).join('');
+  $('#count').textContent = `${n} of ${MAXSTOPS} stops`;
+  $('#add').disabled = n >= MAXSTOPS;
+  updateArrivals();
+}
+function updateArrivals() {
+  document.querySelectorAll('[data-arr]').forEach(el => {
+    const i = +el.dataset.arr, r = selRoute(i - 1), d0 = depMs(i - 1);
+    if (!r || d0 == null) { el.textContent = ''; return; }
+    const arr = d0 + r.dur * 1000, s = cur.stops[i];
+    let html = `Arrive ${esc(fmt(arr, s.tz, true))} · ${esc(fmtDur(r.dur))} drive`;
+    const d1 = i < cur.stops.length - 1 ? depMs(i) : null;
+    if (d1 != null && d1 < arr) html += ` · <span class="warn">Leaves before you arrive</span>`;
+    el.innerHTML = html;
+  });
+}
+
+let sugT, sugReq = 0;
+$('#stops').addEventListener('input', e => {
+  const box = e.target.closest('.stop'); if (!box) return;
+  const s = cur.stops[+box.dataset.i], k = e.target.dataset.k;
+  if (k === 'q') {
+    s.q = s.name = e.target.value; s.lat = s.lon = null; s.tz = null; cur.sample = false;
+    clearTimeout(sugT);
+    const ul = box.querySelector('.sug'), q = e.target.value.trim();
+    if (q.length < 3) { ul.hidden = true; save(); return; }
+    sugT = setTimeout(async () => {
+      const id = ++sugReq;
+      try {
+        const r = await geocode(q); if (id !== sugReq) return;
+        ul.innerHTML = r.map((x, j) => `<li><button type="button" data-j="${j}">${esc(x.label)}</button></li>`).join('');
+        ul._r = r; ul.hidden = !r.length;
+      } catch (err) { ul.hidden = true; }
+    }, 350);
+    save();
+  } else if (k === 'date' || k === 'time') {
+    s[k] = e.target.value; onTimesChanged(+box.dataset.i);
+  }
+});
+$('#stops').addEventListener('click', e => {
+  const sb = e.target.closest('.sug button');
+  if (sb) {
+    const ul = sb.closest('.sug'), x = ul._r[+sb.dataset.j], i = +sb.closest('.stop').dataset.i, s = cur.stops[i];
+    Object.assign(s, { q: x.label, name: x.label, lat: x.lat, lon: x.lon, tz: null });
+    ul.hidden = true; sb.closest('.stop').querySelector('[data-k=q]').value = x.label; save(); return;
+  }
+  const b = e.target.closest('[data-a]'); if (!b) return;
+  const i = +b.closest('.stop').dataset.i, st = cur.stops, a = b.dataset.a;
+  if (a === 'rm' && st.length > 2) st.splice(i, 1);
+  else if (a === 'up' && i > 0) [st[i - 1], st[i]] = [st[i], st[i - 1]];
+  else if (a === 'down' && i < st.length - 1) [st[i + 1], st[i]] = [st[i], st[i + 1]];
+  else if (a === 'now') { const s = st[i], n = nowIn(s.tz || LOCALTZ); s.date = n.date; s.time = n.time; renderStops(); onTimesChanged(i); return; }
+  else if (a === 'me') {
+    if (!navigator.geolocation) return toast('Location is not available in this browser.');
+    navigator.geolocation.getCurrentPosition(p => {
+      Object.assign(st[0], { q: 'My location', name: 'My location', lat: p.coords.latitude, lon: p.coords.longitude, tz: null });
+      const n = nowIn(LOCALTZ); st[0].date = n.date; st[0].time = n.time; save(); renderStops();
+    }, () => toast('Could not get your location.'), { enableHighAccuracy: false, timeout: 15000 });
+    return;
+  } else return;
+  cur.sample = false; save(); renderStops();
+});
+$('#stops').addEventListener('focusout', e => { const ul = e.target.closest('.stop')?.querySelector('.sug'); if (ul) setTimeout(() => { if (!ul.contains(document.activeElement)) ul.hidden = true; }, 200); });
+$('#add').addEventListener('click', () => {
+  if (cur.stops.length >= MAXSTOPS) return;
+  const prev = cur.stops[cur.stops.length - 2];
+  const last = cur.stops[cur.stops.length - 1];
+  last.date = last.date || (prev?.date ? addDays(prev.date, 1) : addDays(isoLocal(new Date()), 1)); last.time = last.time || '08:00';
+  cur.stops.push(newStop('')); save(); renderStops();
+  document.querySelectorAll('#stops [data-k=q]')[cur.stops.length - 1]?.focus();
+});
+
+let timeT;
+function onTimesChanged(i) {
+  const L = cur.legs[i]; if (L) L.routes.forEach(r => r.wx = []);
+  save(); updateArrivals(); render();
+  clearTimeout(timeT); timeT = setTimeout(() => { if (cur.legs.length) refreshWx(); }, 900);
+}
+
+/* ---------- planning ---------- */
+async function plan() {
+  if (busy) return; busy = true; $('#plan').disabled = true;
+  try {
+    const st = cur.stops;
+    if (st.length < 2) throw new Error('Add at least a start and a destination.');
+    for (const [i, s] of st.entries()) {
+      if (s.lat != null) continue;
+      if (!s.q.trim()) throw new Error(`Stop ${i + 1} needs a place.`);
+      setStatus(`Finding “${s.q}”…`);
+      const r = await geocode(s.q);
+      if (!r.length) throw new Error(`Couldn't find “${s.q}”. Try adding the city and state.`);
+      Object.assign(s, { name: r[0].label, lat: r[0].lat, lon: r[0].lon, tz: null });
+    }
+    for (const [i, s] of st.entries()) if (i < st.length - 1 && !s.date) throw new Error(`Set a departure date for stop ${i + 1}.`);
+    setStatus('Looking up time zones…'); await ensureTZ(st);
+    const old = cur.legs; old.forEach(L => { if (L?.key && L.routes?.length && !routeCache.has(L.key)) routeCache.set(L.key, JSON.parse(JSON.stringify(L.routes.map(r => ({ ...r, wx: [] }))))); });
+    const legs = [];
+    for (let i = 0; i < st.length - 1; i++) {
+      const k = legKey(i), prev = old.find(L => L?.key === k);
+      if (prev?.routes?.length) { legs.push(prev); continue; }
+      setStatus(`Finding routes for leg ${i + 1} of ${st.length - 1}…`);
+      legs.push({ key: k, routes: await findRoutes(st[i], st[i + 1], cur.avoid, k), sel: 0 });
+    }
+    cur.legs = legs; fitNext = true; save(); renderStops(); render();
+    await refreshWx(true, true);
+  } catch (e) { toast(e.message); setStatus(''); }
+  finally { busy = false; $('#plan').disabled = false; }
+}
+
+/* ---------- weather refresh ---------- */
+async function refreshWx(manual, inPlan) {
+  if (!cur.legs.length) { if (manual) toast('Plan the trip first.'); return; }
+  if (busy && !inPlan) return;
+  busy = true; setStatus('Checking forecasts…');
+  const tripId = cur.id, now = Date.now(), maxDay = isoUTC(now + 15 * 864e5), maxMs = Date.parse(maxDay + 'T23:59:00Z');
+  const jobs = [];
+  cur.legs.forEach((L, li) => {
+    const dep = depMs(li);
+    L.routes.forEach(r => {
+      const prev = r.wx || []; r.wxNew = [];
+      r.pts.forEach((p, i) => {
+        if (dep == null) { r.wxNew[i] = { st: 'pending' }; return; }
+        const t = dep + p.o * 1000, old = prev[i]?.lvl;
+        if (t < now - 2 * 864e5) r.wxNew[i] = { st: 'past', prev: old };
+        else if (t > maxMs) r.wxNew[i] = { st: 'pending', prev: old };
+        else jobs.push({ r, i, p, t, old });
+      });
+    });
+  });
+  let failed = 0;
+  for (let c = 0; c < jobs.length; c += 40) {
+    const ch = jobs.slice(c, c + 40);
+    const tMin = Math.min(...ch.map(j => j.t)), tMax = Math.max(...ch.map(j => j.t));
+    const sd = isoUTC(tMin - 864e5), ed0 = isoUTC(tMax + 864e5), ed = ed0 > maxDay ? maxDay : ed0;
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${ch.map(j => j.p.lat.toFixed(3))}&longitude=${ch.map(j => j.p.lon.toFixed(3))}&hourly=weather_code,temperature_2m,precipitation,precipitation_probability,snowfall,wind_speed_10m,wind_gusts_10m,visibility&timezone=auto&timeformat=unixtime&start_date=${sd}&end_date=${ed}`;
+    setStatus(`Checking forecasts… ${Math.min(c + 40, jobs.length)} of ${jobs.length} checkpoints`);
+    try {
+      const res = await getJSON(url); const arr = Array.isArray(res) ? res : [res];
+      ch.forEach((j, n) => {
+        const R = arr[n], w = R?.hourly ? pick(R.hourly, Math.floor(j.t / 1000)) : null;
+        j.r.wxNew[j.i] = w ? { st: 'ok', ...w, tz: R.timezone, prev: j.old } : { st: 'pending', prev: j.old };
+      });
+    } catch (e) { failed += ch.length; ch.forEach(j => j.r.wxNew[j.i] = j.r.wx?.[j.i] || { st: 'pending' }); }
+  }
+  if (cur.id !== tripId) { busy = false; return; }
+  const changes = [];
+  cur.legs.forEach((L, li) => L.routes.forEach((r, ri) => {
+    r.wx = r.wxNew; delete r.wxNew;
+    if (ri !== L.sel) return;
+    r.wx.forEach((w, i) => {
+      if (w.st === 'ok' && w.prev != null && w.prev !== w.lvl) {
+        const dep = depMs(li);
+        changes.push({ worse: w.lvl > w.prev, text: `Leg ${li + 1}, ${fmtDay(dep + r.pts[i].o * 1000, w.tz)} ${fmt(dep + r.pts[i].o * 1000, w.tz)}: ${LV[w.prev]} → ${LV[w.lvl]}${w.why[0] ? ' (' + w.why[0] + ')' : ''}` });
+      }
+    });
+  }));
+  cur.checked = Date.now(); cur.changes = changes.length ? { at: cur.checked, list: changes } : (manual ? null : cur.changes);
+  save(); busy = false;
+  setStatus(failed ? `Couldn't reach the weather service for ${failed} checkpoints; showing the last forecast for those.` : '');
+  render();
+  const worse = changes.filter(c => c.worse);
+  if (worse.length && prefs.notify && 'Notification' in window && Notification.permission === 'granted') {
+    const title = `${cur.name}: weather got worse`, opt = { body: worse.slice(0, 3).map(c => c.text).join('\n'), icon: 'icon-192.png', tag: 'wx-' + cur.id };
+    try { const reg = swReg || await navigator.serviceWorker?.getRegistration?.(); if (reg) await reg.showNotification(title, opt); else new Notification(title, opt); } catch (e) { }
+  }
+}
+
+/* ---------- results ---------- */
+function worst(r) { const ok = (r.wx || []).filter(w => w.st === 'ok'); return ok.length ? Math.max(...ok.map(w => w.lvl)) : null; }
+function bar(r) {
+  const n = r.pts.length;
+  return `<div class="bar" aria-hidden="true">${r.pts.map((p, i) => { const w = r.wx?.[i]; return `<span style="width:${100 / n}%;background:${w?.st === 'ok' ? HEX[w.lvl] : GREY}"></span>`; }).join('')}</div>`;
+}
+const chip = l => l == null ? `<span class="chip" style="background:${GREY}">Forecast pending</span>` : `<span class="chip" style="background:${HEX[l]};color:${TXT[l]}">${LV[l]}</span>`;
+
+function render() {
+  const out = $('#results');
+  const ch = $('#changes');
+  if (cur.changes?.list?.length) {
+    const w = cur.changes.list.filter(c => c.worse).length, b = cur.changes.list.length - w;
+    ch.hidden = false;
+    ch.innerHTML = `<strong>Forecast changed at ${esc(fmt(cur.changes.at, LOCALTZ))}: ${w} checkpoint${w === 1 ? '' : 's'} worse, ${b} better.</strong><ul>${cur.changes.list.slice(0, 6).map(c => `<li>${c.worse ? '▲' : '▼'} ${esc(c.text)}</li>`).join('')}</ul>`;
+  } else ch.hidden = true;
+
+  renderChecked();
+
+  if (!cur.legs.length) { out.innerHTML = ''; drawMap(); return; }
+  const sel = cur.legs.map((L, i) => selRoute(i));
+  const counts = [0, 0, 0, 0, 0]; let total = 0, drive = 0, km = 0;
+  sel.forEach(r => { drive += r.dur; km += r.dist; r.pts.forEach((p, i) => { const w = r.wx?.[i]; total++; if (w?.st === 'ok') counts[w.lvl]++; else counts[4]++; }); });
+  const wl = sel.map(worst).filter(x => x != null), W = wl.length ? Math.max(...wl) : null;
+  let html = `<div class="outlook">
+    <div class="big" style="color:${W == null ? GREY : HEX[W]}">${W == null ? 'Pending' : LV[W]}</div>
+    <div class="bar">${[0, 1, 2, 3, 4].map(l => counts[l] ? `<span style="width:${counts[l] / total * 100}%;background:${l < 4 ? HEX[l] : GREY}"></span>` : '').join('')}</div>
+    <p>Worst conditions on the trip · ${counts[0]} clear, ${counts[1]} mild, ${counts[2]} moderate, ${counts[3]} severe${counts[4] ? `, ${counts[4]} not forecast yet` : ''} · ${fmtDur(drive)} driving, ${dist(km)}</p>
+  </div>`;
+
+  cur.legs.forEach((L, li) => {
+    const a = cur.stops[li], b = cur.stops[li + 1], dep = depMs(li), r = L.routes[L.sel], fast = L.routes[0].dur;
+    html += `<article class="leg" data-li="${li}">
+      <h3>Leg ${li + 1}: ${esc(short(a.name))} → ${esc(short(b.name))}</h3>
+      <p class="sub">${dep != null ? `Depart ${esc(fmt(dep, a.tz, true))} · arrive ${esc(fmt(dep + r.dur * 1000, b.tz, true))}` : 'Set a departure date'}</p>
+      <div class="opts">${L.routes.map((x, ri) => `
+        <label class="opt"><input type="radio" name="leg${li}" value="${ri}"${ri === L.sel ? ' checked' : ''}>
+          <span class="t"><b>${esc(fmtDur(x.dur))}</b><span>${esc(dist(x.dist))}</span>${ri === 0 ? '<span class="tag">Fastest</span>' : `<span class="via">+${esc(fmtDur(x.dur - fast))}</span>`}${chip(worst(x))}<span class="via">${x.via ? 'via ' + esc(x.via) : 'Route ' + (ri + 1)}</span></span>
+          ${bar(x)}
+        </label>`).join('')}</div>
+      <div class="tl" role="list">${r.pts.map((p, i) => tlCell(li, r, p, i, dep)).join('')}</div>
+      <details><summary>Checkpoint details (${r.pts.length})</summary>
+        <div class="scroll"><table class="stack"><thead><tr><th>Time</th><th>Distance</th><th>Rating</th><th>Conditions</th><th>Temp</th><th>Precip</th><th>Wind / gusts</th><th>Visibility</th></tr></thead><tbody>
+        ${r.pts.map((p, i) => row(r, p, i, dep, a.tz)).join('')}
+        </tbody></table></div>
+      </details>
+      <div class="lacts"><button data-now="${li}">Leaving now: update leg ${li + 1}</button></div>
+    </article>`;
+  });
+  out.innerHTML = html;
+  drawMap();
+  updateArrivals();
+}
+function renderChecked() {
+  $('#checked').textContent = cur.checked ? `Forecast checked ${fmt(cur.checked, LOCALTZ, true)}${prefs.every > 0 ? ` · next check ${fmt(cur.checked + prefs.every * 60000, LOCALTZ)}` : ''}` : 'Forecasts not checked yet';
+}
+const short = n => String(n || '').split(',').slice(0, 2).join(',');
+function tlCell(li, r, p, i, dep) {
+  const w = r.wx?.[i], t = dep == null ? null : dep + p.o * 1000;
+  const isNow = t != null && Math.abs(Date.now() - t) < HALF * 500;
+  const lab = p.end ? 'Arrive' : i === 0 ? 'Depart' : `+${Math.floor(p.o / 3600)}:${pad(Math.round(p.o % 3600 / 60))}`;
+  const col = w?.st === 'ok' ? HEX[w.lvl] : GREY, tc = w?.st === 'ok' ? TXT[w.lvl] : '#fff';
+  const txt = w?.st === 'ok' ? temp(w.temp) : w?.st === 'past' ? 'Past' : '…';
+  return `<button role="listitem" class="${isNow ? 'now' : ''}" data-pt="${li}:${i}" title="${esc(w?.st === 'ok' ? LV[w.lvl] + ': ' + (w.why.join(', ') || WMO[w.code] || '') : 'No forecast yet')}"><b style="background:${col};color:${tc}">${esc(txt)}</b><small>${t ? esc(fmt(t, w?.tz)) : ''}</small><small>${esc(lab)}</small></button>`;
+}
+function row(r, p, i, dep, tz0) {
+  const w = r.wx?.[i], t = dep == null ? null : dep + p.o * 1000;
+  const when = t ? `${fmtDay(t, w?.tz || tz0)} ${fmt(t, w?.tz || tz0)}${p.end ? ' (arrive)' : ''}` : '–';
+  if (w?.st !== 'ok') return `<tr><td>${esc(when)}</td><td>${esc(dist(p.d))}</td><td>${chip(null)}</td><td>${w?.st === 'past' ? 'Already passed' : 'Forecast not available yet'}</td><td></td><td></td><td></td><td></td></tr>`;
+  const pr = `${rain(w.prcp)}${w.snow ? ' · ' + snowA(w.snow) + ' snow' : ''}${w.pp != null ? ` · ${w.pp}%` : ''}`;
+  const diff = w.prev != null && w.prev !== w.lvl ? ` <span style="font-size:12px">(was ${LV[w.prev]})</span>` : '';
+  return `<tr><td>${esc(when)}</td><td>${esc(dist(p.d))}</td><td>${chip(w.lvl)}${diff}</td><td>${esc(WMO[w.code] || '')}${w.why.length ? `<br><small>${esc(w.why.join(', '))}</small>` : ''}</td><td>${esc(temp(w.temp))}</td><td>${esc(pr)}</td><td>${esc(wind(w.wind))} / ${esc(wind(w.gust))}</td><td>${esc(visT(w.vis))}</td></tr>`;
+}
+
+$('#results').addEventListener('change', e => {
+  if (e.target.type !== 'radio') return;
+  const li = +e.target.closest('.leg').dataset.li; cur.legs[li].sel = +e.target.value;
+  save(); render();
+});
+$('#results').addEventListener('click', e => {
+  const nb = e.target.closest('[data-now]');
+  if (nb) { const i = +nb.dataset.now, s = cur.stops[i], n = nowIn(s.tz || LOCALTZ); s.date = n.date; s.time = n.time; renderStops(); onTimesChanged(i); return; }
+  const pb = e.target.closest('[data-pt]');
+  if (pb && map) { const [li, i] = pb.dataset.pt.split(':').map(Number); const m = ptMarkers[li + ':' + i]; if (m) { map.setView(m.getLatLng(), Math.max(map.getZoom(), 9)); m.openPopup(); } }
+});
+
+/* ---------- map ---------- */
+let map = null, layer = null, ptMarkers = {};
+if (window.L) {
+  map = L.map('map', { zoomControl: true, attributionControl: true }).setView([39.5, -98.35], 4);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© OpenStreetMap contributors' }).addTo(map);
+  layer = L.layerGroup().addTo(map);
+} else $('#map').innerHTML = '<p style="padding:20px">The map could not load. Routes and weather still work below.</p>';
+
+function popupHTML(li, r, i) {
+  const p = r.pts[i], w = r.wx?.[i], dep = depMs(li), t = dep == null ? null : dep + p.o * 1000;
+  const head = `<b>Leg ${li + 1} · ${t ? esc(fmt(t, w?.tz || cur.stops[li].tz, true)) : ''}</b><br>${esc(dist(p.d))} from start<br><span class="near">&nbsp;</span>`;
+  if (w?.st !== 'ok') return head + '<br>Forecast not available yet';
+  return `${head}<br><b style="color:${HEX[w.lvl]}">${LV[w.lvl]}</b>: ${esc(WMO[w.code] || '')}<br>${esc(temp(w.temp))} · precip ${esc(rain(w.prcp))}${w.pp != null ? ' (' + w.pp + '%)' : ''} · gusts ${esc(wind(w.gust))}${w.why.length ? '<br><small>' + esc(w.why.join(', ')) + '</small>' : ''}`;
+}
+function drawMap() {
+  if (!map) return;
+  layer.clearLayers(); ptMarkers = {};
+  const bounds = [];
+  cur.legs.forEach((Lg, li) => {
+    Lg.routes.forEach((r, ri) => {
+      if (ri === Lg.sel) return;
+      const pl = L.polyline(r.g.map(p => [p[0], p[1]]), { color: '#6b7682', weight: 5, opacity: .55, dashArray: '6 8' }).addTo(layer);
+      pl.bindTooltip(`Alternate: ${fmtDur(r.dur)}, ${dist(r.dist)} (tap to use)`, { sticky: true });
+      pl.on('click', () => { Lg.sel = ri; save(); render(); });
+    });
+    const r = Lg.routes[Lg.sel]; let j = 0;
+    L.polyline(r.g.map(p => [p[0], p[1]]), { color: '#101418', weight: 9, opacity: .35 }).addTo(layer);
+    for (let i = 0; i < r.pts.length - 1; i++) {
+      const a = r.pts[i], b = r.pts[i + 1], seg = [[a.lat, a.lon]];
+      while (j < r.g.length && r.g[j][2] <= a.o) j++;
+      let k = j; while (k < r.g.length && r.g[k][2] < b.o) { seg.push([r.g[k][0], r.g[k][1]]); k++; }
+      seg.push([b.lat, b.lon]);
+      const wa = r.wx?.[i], wb = r.wx?.[i + 1];
+      const lv = Math.max(wa?.st === 'ok' ? wa.lvl : -1, wb?.st === 'ok' ? wb.lvl : -1);
+      L.polyline(seg, { color: lv < 0 ? GREY : HEX[lv], weight: 6, opacity: .95 }).addTo(layer);
+    }
+    r.pts.forEach((p, i) => {
+      const w = r.wx?.[i];
+      const m = L.circleMarker([p.lat, p.lon], { radius: 6, color: '#fff', weight: 2, fillColor: w?.st === 'ok' ? HEX[w.lvl] : GREY, fillOpacity: 1 }).addTo(layer);
+      m.bindPopup(() => popupHTML(li, r, i));
+      m.on('popupopen', ev => nearName(p, ev.popup));
+      ptMarkers[li + ':' + i] = m;
+      bounds.push([p.lat, p.lon]);
+    });
+  });
+  cur.stops.forEach((s, i) => {
+    if (s.lat == null) return;
+    L.marker([s.lat, s.lon], { icon: L.divIcon({ className: '', html: `<div style="width:28px;height:28px;border-radius:50%;background:#101418;color:#fff;border:3px solid #fff;display:grid;place-items:center;font:800 13px Manrope,sans-serif;box-shadow:0 2px 6px rgba(0,0,0,.4)">${i + 1}</div>`, iconSize: [28, 28], iconAnchor: [14, 14] }) })
+      .bindTooltip(esc(s.name)).addTo(layer);
+    bounds.push([s.lat, s.lon]);
+  });
+  if (fitNext && bounds.length) { map.fitBounds(bounds, { padding: [30, 30] }); fitNext = false; }
+}
+const nearCache = {};
+async function nearName(p, popup) {
+  const key = p.lat.toFixed(3) + ',' + p.lon.toFixed(3);
+  const put = t => { const el = popup.getElement()?.querySelector('.near'); if (el) el.textContent = t; };
+  if (nearCache[key]) return put(nearCache[key]);
+  try {
+    const j = await getJSON(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&lat=${p.lat}&lon=${p.lon}`, 8000);
+    const a = j.address || {}; const n = [a.city || a.town || a.village || a.hamlet || a.county, a.state].filter(Boolean).join(', ');
+    nearCache[key] = n ? 'Near ' + n : ''; put(nearCache[key]);
+  } catch (e) { }
+}
+
+/* ---------- top-level controls ---------- */
+$('#plan').addEventListener('click', plan);
+$('#refresh').addEventListener('click', () => refreshWx(true));
+$('#tname').addEventListener('input', e => { cur.name = e.target.value; save(); const o = $('#trips').selectedOptions[0]; if (o) o.textContent = cur.name || 'Untitled trip'; });
+['toll', 'motorway', 'ferry'].forEach(k => $('#av-' + k).addEventListener('change', e => { cur.avoid[k] = e.target.checked; save(); if (cur.legs.length) plan(); }));
+$('#units').addEventListener('change', e => { cur.units = e.target.value; save(); render(); updateArrivals(); });
+$('#every').addEventListener('change', e => { prefs.every = +e.target.value; save(); render(); });
+$('#notify').addEventListener('change', async e => {
+  prefs.notify = e.target.checked;
+  if (prefs.notify) {
+    if (!('Notification' in window)) { toast('This browser does not support alerts. Changes will still show at the top of the trip.'); }
+    else { try { const p = await Notification.requestPermission(); if (p !== 'granted') toast('Alerts are blocked in this browser. Changes will still show at the top of the trip.'); } catch (err) { } }
+  }
+  save();
+});
+$('#trips').addEventListener('change', e => { cur = trips[e.target.value]; fitNext = true; save(); loadTrip(); });
+$('#new').addEventListener('click', () => { cur = blankTrip(); trips[cur.id] = cur; fitNext = true; save(); loadTrip(); });
+$('#del').addEventListener('click', () => {
+  const b = $('#del');
+  if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Tap again to delete'; setTimeout(() => { b.dataset.sure = ''; b.textContent = 'Delete'; }, 4000); return; }
+  b.dataset.sure = ''; b.textContent = 'Delete';
+  delete trips[cur.id]; cur = Object.values(trips)[0] || blankTrip(); trips[cur.id] = cur; fitNext = true; save(); loadTrip();
+});
+const dlg = $('#dlg');
+$('#io').addEventListener('click', () => { $('#iotext').value = JSON.stringify(Object.values(trips).map(t => ({ ...t, legs: [] }))); dlg.showModal ? dlg.showModal() : dlg.setAttribute('open', ''); });
+$('#close').addEventListener('click', () => dlg.close ? dlg.close() : dlg.removeAttribute('open'));
+$('#copy').addEventListener('click', async () => { try { await navigator.clipboard.writeText($('#iotext').value); toast('Copied.'); } catch (e) { $('#iotext').select(); toast('Select all and copy manually.'); } });
+$('#dl').addEventListener('click', () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([$('#iotext').value], { type: 'application/json' })); a.download = 'road-trips.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); });
+$('#imp').addEventListener('click', () => {
+  try {
+    let arr = JSON.parse($('#iotext').value); if (!Array.isArray(arr)) arr = [arr];
+    let n = 0;
+    for (const t of arr) {
+      if (!t || !Array.isArray(t.stops) || t.stops.length < 2) continue;
+      const id = trips[t.id] ? uid() : (t.id || uid());
+      trips[id] = { id, name: String(t.name || 'Imported trip'), units: t.units === 'si' ? 'si' : 'us', avoid: { toll: !!t.avoid?.toll, motorway: !!t.avoid?.motorway, ferry: !!t.avoid?.ferry },
+        stops: t.stops.slice(0, MAXSTOPS).map(s => ({ ...newStop(String(s.q || s.name || ''), typeof s.lat === 'number' ? s.lat : null, typeof s.lon === 'number' ? s.lon : null, String(s.date || ''), String(s.time || '08:00'), s.tz ? String(s.tz) : null), name: String(s.name || s.q || '') })),
+        legs: [], checked: null, changes: null };
+      cur = trips[id]; n++;
+    }
+    if (!n) throw new Error();
+    save(); dlg.close?.(); fitNext = true; loadTrip(); toast(`Imported ${n} trip${n > 1 ? 's' : ''}. Press Plan trip to route ${n > 1 ? 'them' : 'it'}.`);
+  } catch (e) { toast("That doesn't look like exported trips."); }
+});
+
+function loadTrip() {
+  renderTripBar(); renderStops(); render();
+  if (!cur.legs.length) { if (cur.stops.every(s => s.lat != null)) plan(); }
+  else if (stale()) refreshWx();
+}
+const stale = () => cur.legs.length && (!cur.checked || (prefs.every > 0 && Date.now() - cur.checked >= prefs.every * 60000));
+
+setInterval(() => { if (!busy && document.visibilityState !== 'hidden' && stale()) refreshWx(); else renderChecked(); }, 60000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !busy && stale()) refreshWx(); });
+let swReg = null;
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').then(r => swReg = r).catch(() => { });
+
+loadTrip();
+}
+</script>
+</body>
+</html>
