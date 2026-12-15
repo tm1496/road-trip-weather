@@ -139,6 +139,26 @@ label.f{display:flex;flex-direction:column;font-size:13px;color:var(--mute);font
 .tl b{display:block;height:34px;border-radius:8px;margin-bottom:4px;color:#fff;font-size:13px;line-height:34px}
 .tl small{display:block;font-size:13px;color:var(--mute);line-height:1.2}
 .tl .now b{outline:3px solid var(--ink);outline-offset:1px}
+.tl .sel b{outline:3px solid #0a5cff;outline-offset:2px}
+.tl .sel small:first-of-type{color:var(--ink);font-weight:800}
+.tip{font-size:13px;color:var(--mute);margin:0}
+.ptd{border:2px solid var(--ink);border-radius:14px;padding:14px;margin:6px 0 4px;background:var(--bg)}
+.ptd .ph{display:flex;gap:12px;align-items:flex-start}
+.ptd .ph>div{flex:1}
+.badge{flex:none;font-weight:800;font-size:15px;padding:8px 12px;border-radius:10px}
+.ptd h4{margin:14px 0 6px;font-size:15px}
+.ptd p{margin:8px 0;font-size:15px}
+.mut{color:var(--mute);font-size:14px}
+.why{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.why li{display:flex;gap:10px;align-items:flex-start;font-size:15px}
+.why .dot{margin-top:5px;flex:none}
+.why .lv{font-size:12px;font-weight:800;color:var(--mute)}
+.fc{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin:0}
+.fc div{background:var(--card);border-radius:10px;padding:8px 10px}
+.fc dt{font-size:13px;color:var(--mute)}
+.fc dd{margin:0;font-weight:700}
+.ptd .nav{margin-top:12px}
+.ptd .nav button{flex:1 1 auto}
 details{margin-top:8px}
 summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:center}
 table{border-collapse:collapse;width:100%;font-size:14px}
@@ -374,20 +394,36 @@ const WMO = {0:'Clear',1:'Mostly clear',2:'Partly cloudy',3:'Overcast',45:'Fog',
 const CODE_LV = { 95: [3, 'Thunderstorms'], 96: [3, 'Thunderstorms with hail'], 99: [3, 'Thunderstorms with hail'], 66: [3, 'Freezing rain'], 67: [3, 'Freezing rain'], 75: [3, 'Heavy snow'], 86: [3, 'Heavy snow showers'], 65: [3, 'Heavy rain'], 82: [3, 'Violent rain showers'],
   73: [2, 'Snow'], 85: [2, 'Snow showers'], 71: [2, 'Light snow'], 77: [2, 'Snow grains'], 56: [2, 'Freezing drizzle'], 57: [2, 'Freezing drizzle'], 63: [2, 'Rain'], 81: [2, 'Heavy showers'], 45: [2, 'Fog'], 48: [2, 'Freezing fog'],
   61: [1, 'Light rain'], 80: [1, 'Rain showers'], 51: [1, 'Drizzle'], 53: [1, 'Drizzle'], 55: [1, 'Drizzle'] };
-function rate(w) {
-  let lvl = 0; const why = [];
-  const up = (l, r) => { if (l > lvl) lvl = l; if (l) why.push([l, r]); };
-  const c = CODE_LV[w.code]; if (c) up(c[0], c[1]);
+const th = (us, si) => U() ? si : us;
+function explain(w) {
+  const out = [], add = (l, label, detail) => { if (!out.some(x => x.label === label)) out.push({ l, label, detail }); };
+  const c = CODE_LV[w.code];
+  if (c) add(c[0], c[1], `The forecast model calls for ${(WMO[w.code] || c[1]).toLowerCase()} during this hour.`);
   const sn = w.snow || 0, pr = w.prcp || 0, g = w.gust, v = w.vis, t = w.temp;
-  if (sn >= 1) up(3, 'Snow ≥ 0.4 in/hr'); else if (sn >= 0.2) up(2, 'Accumulating snow'); else if (sn > 0) up(1, 'Flurries');
-  if (pr >= 7.6) up(3, 'Heavy precipitation'); else if (pr >= 2.5) up(2, 'Steady precipitation'); else if (pr >= 0.3) up(1, 'Light precipitation');
-  if (pr >= 0.2 && sn === 0 && t != null && t <= 1 && t >= -4) up(2, 'Rain near freezing (ice risk)');
-  if (g != null) { if (g >= 80) up(3, 'Damaging wind gusts'); else if (g >= 56) up(2, 'Strong wind gusts'); else if (g >= 40) up(1, 'Gusty wind'); }
-  if (v != null) { if (v < 400) up(3, 'Near-zero visibility'); else if (v < 1600) up(2, 'Low visibility'); else if (v < 4800) up(1, 'Reduced visibility'); }
-  if (t != null) { if (t <= -17.8) up(1, 'Extreme cold'); else if (t >= 40.5) up(1, 'Extreme heat'); }
-  const seen = new Set();
-  return { lvl, why: why.sort((a, b) => b[0] - a[0]).filter(x => !seen.has(x[1]) && seen.add(x[1])).map(x => x[1]) };
+  if (sn >= 1) add(3, 'Heavy snowfall', `${snowA(sn)} of snow per hour. Severe starts at ${th('0.4 in', '1 cm')} per hour.`);
+  else if (sn >= 0.2) add(2, 'Accumulating snow', `${snowA(sn)} of snow per hour. Moderate starts at ${th('0.1 in', '0.2 cm')} per hour.`);
+  else if (sn > 0) add(1, 'Flurries', `${snowA(sn)} of snow per hour, too little to build up much.`);
+  if (pr >= 7.6) add(3, 'Heavy precipitation', `${rain(pr)} per hour. Severe starts at ${th('0.30 in', '7.6 mm')} per hour.`);
+  else if (pr >= 2.5) add(2, 'Steady precipitation', `${rain(pr)} per hour. Moderate is ${th('0.10–0.29 in', '2.5–7.5 mm')} per hour.`);
+  else if (pr >= 0.3) add(1, 'Light precipitation', `${rain(pr)} per hour. Mild is ${th('0.01–0.09 in', '0.3–2.4 mm')} per hour.`);
+  if (pr >= 0.2 && sn === 0 && t != null && t <= 1 && t >= -4) add(2, 'Rain near freezing', `Rain with the air at ${temp(t)}: roads, bridges and overpasses can ice.`);
+  if (g != null) {
+    if (g >= 80) add(3, 'Damaging wind gusts', `Gusts to ${wind(g)}. Severe starts at ${th('50 mph', '80 km/h')}.`);
+    else if (g >= 56) add(2, 'Strong wind gusts', `Gusts to ${wind(g)}. Moderate is ${th('35–49 mph', '56–79 km/h')}; hard on high-profile vehicles and trailers.`);
+    else if (g >= 40) add(1, 'Gusty wind', `Gusts to ${wind(g)}. Mild is ${th('25–34 mph', '40–55 km/h')}.`);
+  }
+  if (v != null) {
+    if (v < 400) add(3, 'Near-zero visibility', `Visibility about ${visT(v)}. Severe is under ${th('¼ mile', '400 m')}.`);
+    else if (v < 1600) add(2, 'Low visibility', `Visibility about ${visT(v)}. Moderate is under ${th('1 mile', '1.6 km')}.`);
+    else if (v < 4800) add(1, 'Reduced visibility', `Visibility about ${visT(v)}. Mild is under ${th('3 miles', '4.8 km')}.`);
+  }
+  if (t != null) {
+    if (t <= -17.8) add(1, 'Extreme cold', `${temp(t)}. Mild rating at ${th('0°F', '-18°C')} or colder: breakdowns become dangerous.`);
+    else if (t >= 40.5) add(1, 'Extreme heat', `${temp(t)}. Mild rating at ${th('105°F', '41°C')} or hotter: watch for overheating.`);
+  }
+  return out.sort((a, b) => b.l - a.l);
 }
+function rate(w) { const e = explain(w); return { lvl: e.length ? Math.max(...e.map(x => x.l)) : 0, why: e.map(x => x.label) }; }
 function pick(h, ts) {
   const T = h.time; let k = -1;
   for (let i = 0; i < T.length; i++) { if (T[i] <= ts) k = i; else break; }
@@ -680,8 +716,10 @@ function render() {
           <span class="t"><b>${esc(fmtDur(x.dur))}</b><span>${esc(dist(x.dist))}</span>${ri === 0 ? '<span class="tag">Fastest</span>' : `<span class="via">+${esc(fmtDur(x.dur - fast))}</span>`}${chip(worst(x))}<span class="via">${x.via ? 'via ' + esc(x.via) : 'Route ' + (ri + 1)}</span></span>
           ${bar(x)}
         </label>`).join('')}</div>
+      <p class="tip">Tap any time below for its forecast and what's driving the rating.</p>
       <div class="tl" role="list">${r.pts.map((p, i) => tlCell(li, r, p, i, dep)).join('')}</div>
-      <details><summary>Checkpoint details (${r.pts.length})</summary>
+      <div class="ptd" id="ptd${li}" aria-live="polite" hidden></div>
+      <details><summary>All checkpoints as a table (${r.pts.length})</summary>
         <div class="scroll"><table class="stack"><thead><tr><th>Time</th><th>Distance</th><th>Rating</th><th>Conditions</th><th>Temp</th><th>Precip</th><th>Wind / gusts</th><th>Visibility</th></tr></thead><tbody>
         ${r.pts.map((p, i) => row(r, p, i, dep, a.tz)).join('')}
         </tbody></table></div>
@@ -690,6 +728,8 @@ function render() {
     </article>`;
   });
   out.innerHTML = html;
+  if (openPt && !selRoute(openPt.li)?.pts[openPt.i]) openPt = null;
+  if (openPt) showDetail(false);
   drawMap();
   updateArrivals();
 }
@@ -703,7 +743,8 @@ function tlCell(li, r, p, i, dep) {
   const lab = p.end ? 'Arrive' : i === 0 ? 'Depart' : `+${Math.floor(p.o / 3600)}:${pad(Math.round(p.o % 3600 / 60))}`;
   const col = w?.st === 'ok' ? HEX[w.lvl] : GREY, tc = w?.st === 'ok' ? TXT[w.lvl] : '#fff';
   const txt = w?.st === 'ok' ? temp(w.temp) : w?.st === 'past' ? 'Past' : '…';
-  return `<button role="listitem" class="${isNow ? 'now' : ''}" data-pt="${li}:${i}" title="${esc(w?.st === 'ok' ? LV[w.lvl] + ': ' + (w.why.join(', ') || WMO[w.code] || '') : 'No forecast yet')}"><b style="background:${col};color:${tc}">${esc(txt)}</b><small>${t ? esc(fmt(t, w?.tz || cur.stops[li].tz)) : ''}</small><small>${esc(lab)}</small></button>`;
+  const on = openPt && openPt.li === li && openPt.i === i;
+  return `<button role="listitem" class="${isNow ? 'now' : ''}${on ? ' sel' : ''}" aria-pressed="${on}" aria-controls="ptd${li}" data-pt="${li}:${i}" title="${esc(w?.st === 'ok' ? LV[w.lvl] + ': ' + (w.why.join(', ') || WMO[w.code] || '') : 'No forecast yet')}"><b style="background:${col};color:${tc}">${esc(txt)}</b><small>${t ? esc(fmt(t, w?.tz || cur.stops[li].tz)) : ''}</small><small>${esc(lab)}</small></button>`;
 }
 function row(r, p, i, dep, tz0) {
   const w = r.wx?.[i], t = dep == null ? null : dep + p.o * 1000;
@@ -723,8 +764,64 @@ $('#results').addEventListener('click', e => {
   const nb = e.target.closest('[data-now]');
   if (nb) { const i = +nb.dataset.now, s = cur.stops[i], n = nowIn(s.tz || LOCALTZ); s.date = n.date; s.time = n.time; renderStops(); onTimesChanged(i); return; }
   const pb = e.target.closest('[data-pt]');
-  if (pb && map) { const [li, i] = pb.dataset.pt.split(':').map(Number); const m = ptMarkers[li + ':' + i]; if (m) { map.setView(m.getLatLng(), Math.max(map.getZoom(), 9)); m.openPopup(); } }
+  if (pb) {
+    const [li, i] = pb.dataset.pt.split(':').map(Number);
+    const same = openPt && openPt.li === li && openPt.i === i;
+    const prevLi = openPt?.li; openPt = same ? null : { li, i };
+    if (prevLi != null && prevLi !== li) closeDetail(prevLi);
+    if (openPt) showDetail(false); else closeDetail(li);
+    return;
+  }
+  const st = e.target.closest('[data-step]');
+  if (st && openPt) { const r = selRoute(openPt.li), n = openPt.i + +st.dataset.step; if (n >= 0 && n < r.pts.length) { openPt.i = n; showDetail(true); } return; }
+  if (e.target.closest('[data-close]') && openPt) { const li = openPt.li; openPt = null; closeDetail(li); return; }
+  if (e.target.closest('[data-onmap]') && openPt && map) {
+    const m = ptMarkers[openPt.li + ':' + openPt.i]; if (!m) return;
+    if (innerWidth < 980) $('#mapwrap').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    map.setView(m.getLatLng(), Math.max(map.getZoom(), 9)); m.openPopup();
+  }
 });
+
+/* ---------- checkpoint detail ---------- */
+let openPt = null;
+function closeDetail(li) {
+  const box = document.getElementById('ptd' + li); if (box) { box.hidden = true; box.innerHTML = ''; }
+  document.querySelectorAll(`[data-pt^="${li}:"]`).forEach(b => { b.classList.remove('sel'); b.setAttribute('aria-pressed', 'false'); });
+}
+function detailHTML(li, i) {
+  const r = selRoute(li), p = r.pts[i], w = r.wx?.[i], dep = depMs(li), a = cur.stops[li];
+  const t = dep == null ? null : dep + p.o * 1000, tz = w?.tz || a.tz;
+  const when = t ? `${fmt(t, tz, true)}` : 'Set a departure date';
+  const step = p.end ? `Arrival at ${short(cur.stops[li + 1].name)}` : i === 0 ? `Departure from ${short(a.name)}` : `${fmtDur(p.o)} into the drive`;
+  const lv = w?.st === 'ok' ? w.lvl : null;
+  let h = `<div class="ph"><span class="badge" style="background:${lv == null ? GREY : HEX[lv]};color:${lv == null ? '#fff' : TXT[lv]}">${lv == null ? (w?.st === 'past' ? 'Past' : 'Pending') : LV[lv]}</span>
+    <div><b>${esc(when)}</b><br><span class="mut">${esc(step)} · ${esc(dist(p.d))} from start</span><br><span class="mut near" data-near="${p.lat.toFixed(3)},${p.lon.toFixed(3)}">${esc(nearCache[p.lat.toFixed(3) + ',' + p.lon.toFixed(3)] || '')}</span></div>
+    <button class="ib" data-close aria-label="Close checkpoint details">×</button></div>`;
+  if (w?.st !== 'ok') {
+    h += `<p>${w?.st === 'past' ? 'This checkpoint is more than two days in the past, so no forecast is kept for it.' : 'No forecast yet. Forecasts reach about 16 days ahead; this fills in automatically as the date gets closer.'}</p>`;
+  } else {
+    const ex = explain(w);
+    h += `<h4>Why it's ${LV[w.lvl].toLowerCase()}</h4>`;
+    h += ex.length ? `<ul class="why">${ex.map(x => `<li><span class="dot" style="background:${HEX[x.l]}"></span><div><b>${esc(x.label)}</b> <span class="lv">${LV[x.l]}</span><br>${esc(x.detail)}</div></li>`).join('')}</ul>`
+      : `<p>Nothing here reaches a hazard threshold: ${esc((WMO[w.code] || 'dry').toLowerCase())}, gusts to ${esc(wind(w.gust))}, visibility ${esc(visT(w.vis))}.</p>`;
+    if (ex.length > 1) h += `<p class="mut">The checkpoint is rated by the highest level on this list.</p>`;
+    const rows = [['Conditions', WMO[w.code] || '–'], ['Temperature', temp(w.temp)], ['Precipitation', `${rain(w.prcp)} per hour`], ['Chance of precipitation', w.pp != null ? w.pp + '%' : '–'],
+      ['Snowfall', w.snow ? `${snowA(w.snow)} per hour` : 'None'], ['Wind', wind(w.wind)], ['Gusts', wind(w.gust)], ['Visibility', visT(w.vis)]];
+    h += `<h4>Forecast</h4><dl class="fc">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>`;
+    if (w.prev != null && w.prev !== w.lvl) h += `<p class="mut">Was ${LV[w.prev]} at the previous check.</p>`;
+    h += `<p class="mut">Hourly forecast for this spot, using the worst of the two hours around this time. Chance of precipitation is shown for context; the rating uses forecast amounts.</p>`;
+  }
+  h += `<div class="row nav"><button data-step="-1"${i === 0 ? ' disabled' : ''}>← Earlier</button><button data-step="1"${i === r.pts.length - 1 ? ' disabled' : ''}>Later →</button>${map ? '<button data-onmap>Show on map</button>' : ''}</div>`;
+  return h;
+}
+function showDetail(focusPanel) {
+  const { li, i } = openPt, box = document.getElementById('ptd' + li); if (!box) return;
+  box.innerHTML = detailHTML(li, i); box.hidden = false;
+  document.querySelectorAll(`[data-pt^="${li}:"]`).forEach(b => { const on = b.dataset.pt === li + ':' + i; b.classList.toggle('sel', on); b.setAttribute('aria-pressed', String(on)); if (on) { const tl = b.parentElement; if (b.offsetLeft < tl.scrollLeft || b.offsetLeft + b.offsetWidth > tl.scrollLeft + tl.clientWidth) tl.scrollLeft = b.offsetLeft - tl.clientWidth / 2 + b.offsetWidth / 2; } });
+  const p = selRoute(li).pts[i], el = box.querySelector('[data-near]');
+  lookupNear(p).then(n => { if (el.isConnected && n) el.textContent = n; });
+  if (focusPanel) box.querySelector('[data-step]:not([disabled])')?.focus();
+}
 
 /* ---------- map ---------- */
 let map = null, layer = null, ptMarkers = {};
@@ -738,7 +835,8 @@ function popupHTML(li, r, i) {
   const p = r.pts[i], w = r.wx?.[i], dep = depMs(li), t = dep == null ? null : dep + p.o * 1000;
   const head = `<b>Leg ${li + 1} · ${t ? esc(fmt(t, w?.tz || cur.stops[li].tz, true)) : ''}</b><br>${esc(dist(p.d))} from start<br><span class="near">&nbsp;</span>`;
   if (w?.st !== 'ok') return head + '<br>Forecast not available yet';
-  return `${head}<br><b style="color:${HEX[w.lvl]}">${LV[w.lvl]}</b>: ${esc(WMO[w.code] || '')}<br>${esc(temp(w.temp))} · precip ${esc(rain(w.prcp))}${w.pp != null ? ' (' + w.pp + '%)' : ''} · gusts ${esc(wind(w.gust))}${w.why.length ? '<br><small>' + esc(w.why.join(', ')) + '</small>' : ''}`;
+  const ex = explain(w);
+  return `${head}<br><b style="color:${HEX[w.lvl]}">${LV[w.lvl]}</b>: ${esc(WMO[w.code] || '')}<br>${esc(temp(w.temp))} · precip ${esc(rain(w.prcp))}${w.pp != null ? ' (' + w.pp + '%)' : ''} · gusts ${esc(wind(w.gust))}${ex.length ? '<br><small>' + ex.map(x => esc(x.detail)).join('<br>') + '</small>' : ''}`;
 }
 function drawMap() {
   if (!map) return;
@@ -766,7 +864,7 @@ function drawMap() {
       const w = r.wx?.[i];
       const m = L.circleMarker([p.lat, p.lon], { radius: 6, color: '#fff', weight: 2, fillColor: w?.st === 'ok' ? HEX[w.lvl] : GREY, fillOpacity: 1 }).addTo(layer);
       m.bindPopup(() => popupHTML(li, r, i));
-      m.on('popupopen', ev => nearName(p, ev.popup));
+      m.on('popupopen', ev => { nearName(p, ev.popup); const pl = openPt?.li; openPt = { li, i }; if (pl != null && pl !== li) closeDetail(pl); showDetail(false); });
       ptMarkers[li + ':' + i] = m;
       bounds.push([p.lat, p.lon]);
     });
@@ -780,16 +878,16 @@ function drawMap() {
   if (fitNext && bounds.length) { map.fitBounds(bounds, { padding: [30, 30] }); fitNext = false; }
 }
 const nearCache = {};
-async function nearName(p, popup) {
+async function lookupNear(p) {
   const key = p.lat.toFixed(3) + ',' + p.lon.toFixed(3);
-  const put = t => { const el = popup.getElement()?.querySelector('.near'); if (el) el.textContent = t; };
-  if (nearCache[key]) return put(nearCache[key]);
+  if (key in nearCache) return nearCache[key];
   try {
     const j = await getJSON(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&lat=${p.lat}&lon=${p.lon}`, 8000);
     const a = j.address || {}; const n = [a.city || a.town || a.village || a.hamlet || a.county, a.state].filter(Boolean).join(', ');
-    nearCache[key] = n ? 'Near ' + n : ''; put(nearCache[key]);
-  } catch (e) { }
+    return nearCache[key] = n ? 'Near ' + n : '';
+  } catch (e) { return ''; }
 }
+async function nearName(p, popup) { const n = await lookupNear(p); const el = popup.getElement()?.querySelector('.near'); if (el && n) el.textContent = n; }
 
 /* ---------- top-level controls ---------- */
 $('#plan').addEventListener('click', plan);
