@@ -83,7 +83,7 @@ label.f{display:flex;flex-direction:column;font-size:13px;color:var(--mute);font
 </div>
 <div class="row" style="margin-top:10px">
 <label class="f">Units<select id="units"><option value="us">°F · mph · in · mi</option><option value="si">°C · km/h · mm · km</option></select></label>
-<label class="f">Auto-refresh forecasts<select id="every"><option value="0">Off</option><option value="15">Every 15 min</option><option value="30">Every 30 min</option><option value="60">Every hour</option><option value="180">Every 3 hours</option></select></label>
+<label class="f">Auto-refresh forecasts<select id="every"><option value="0">Off</option><option value="30">Every 30 min</option><option value="60">Every hour</option><option value="180">Every 3 hours</option></select></label>
 <label class="tog" style="align-self:flex-end"><input type="checkbox" id="notify">Alert me if it gets worse</label>
 </div>
 </fieldset>
@@ -169,7 +169,7 @@ dialog textarea{width:100%;height:200px;padding:8px;font:13px/1.4 ui-monospace,m
 <tr><td><span class="dot" style="background:var(--y)"></span>Mild</td><td>Drizzle or light rain, flurries, gusts 25–34 mph, visibility under 3 miles, temperatures below 0 °F or above 105 °F</td></tr>
 <tr><td><span class="dot" style="background:var(--g)"></span>Clear</td><td>None of the above (clouds alone don't count)</td></tr>
 </tbody></table></div>
-<p>Forecasts reach about 16 days ahead. Checkpoints further out show grey and fill in automatically as the date gets closer.</p>
+<p>Forecasts reach about 16 days ahead. Checkpoints further out show grey and fill in automatically as the date gets closer. Forecast models update about once an hour, so auto-refresh checks your chosen routes at most every 30 minutes; Refresh forecasts also updates the alternates.</p>
 </details>
 <p class="foot">Routing: <a href="https://project-osrm.org">OSRM</a> and <a href="https://valhalla1.openstreetmap.de">FOSSGIS Valhalla</a>. Weather: <a href="https://open-meteo.com">Open-Meteo</a>. Places: <a href="https://photon.komoot.io">Photon</a>. Map © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors. Drive times don't include live traffic.</p>
 </section>
@@ -419,7 +419,8 @@ function blankTrip() {
   return { id: uid(), name: 'New trip', units: cur?.units || 'us', avoid: { toll: false, motorway: false, ferry: false }, stops: [newStop('', null, null, d), newStop('')], legs: [], checked: null, changes: null };
 }
 let trips = store.get('rtw.trips', {});
-let prefs = store.get('rtw.prefs', { every: 30, notify: false, current: null });
+let prefs = store.get('rtw.prefs', { every: 60, notify: false, current: null });
+if (![0, 30, 60, 180].includes(prefs.every)) prefs.every = 60;
 let cur = trips[prefs.current] || Object.values(trips)[0];
 if (!cur) { cur = sampleTrip(); trips[cur.id] = cur; }
 let busy = false, fitNext = true, warnedFull = false;
@@ -545,7 +546,7 @@ let timeT;
 function onTimesChanged(i) {
   const L = cur.legs[i]; if (L) L.routes.forEach(r => r.wx = []);
   save(); updateArrivals(); render();
-  clearTimeout(timeT); timeT = setTimeout(() => { if (cur.legs.length) refreshWx(); }, 900);
+  clearTimeout(timeT); timeT = setTimeout(() => { if (cur.legs.length) refreshWx(true); }, 900);
 }
 
 /* ---------- planning ---------- */
@@ -583,12 +584,15 @@ async function refreshWx(manual, inPlan) {
   if (!cur.legs.length) { if (manual) toast('Plan the trip first.'); return; }
   if (busy && !inPlan) return;
   busy = true; setStatus('Checking forecasts…');
+  const full = manual || inPlan; let lastErr = '';
   const tripId = cur.id, now = Date.now(), maxDay = isoUTC(now + 15 * 864e5), maxMs = Date.parse(maxDay + 'T23:59:00Z');
   const jobs = [];
   cur.legs.forEach((L, li) => {
     const dep = depMs(li);
-    L.routes.forEach(r => {
-      const prev = r.wx || []; r.wxNew = [];
+    L.routes.forEach((r, ri) => {
+      const prev = r.wx || [];
+      if (!full && ri !== L.sel) { r.wxNew = prev; return; }
+      r.wxNew = [];
       r.pts.forEach((p, i) => {
         if (dep == null) { r.wxNew[i] = { st: 'pending' }; return; }
         const t = dep + p.o * 1000, old = prev[i]?.lvl;
@@ -611,7 +615,7 @@ async function refreshWx(manual, inPlan) {
         const R = arr[n], w = R?.hourly ? pick(R.hourly, Math.floor(j.t / 1000)) : null;
         j.r.wxNew[j.i] = w ? { st: 'ok', ...w, tz: R.timezone, prev: j.old } : { st: 'pending', prev: j.old };
       });
-    } catch (e) { failed += ch.length; ch.forEach(j => j.r.wxNew[j.i] = j.r.wx?.[j.i] || { st: 'pending' }); }
+    } catch (e) { failed += ch.length; lastErr = e.message; ch.forEach(j => j.r.wxNew[j.i] = j.r.wx?.[j.i] || { st: 'pending' }); }
   }
   if (cur.id !== tripId) { busy = false; return; }
   const changes = [];
@@ -627,7 +631,7 @@ async function refreshWx(manual, inPlan) {
   }));
   cur.checked = Date.now(); cur.changes = changes.length ? { at: cur.checked, list: changes } : (manual ? null : cur.changes);
   save(); busy = false;
-  setStatus(failed ? `Couldn't reach the weather service for ${failed} checkpoints; showing the last forecast for those.` : '');
+  setStatus(failed ? `Weather service problem for ${failed} checkpoints (${lastErr}). Showing the last forecast for those.` : (full ? '' : 'Auto-refresh checked your chosen routes; tap Refresh forecasts to also update alternates.'));
   render();
   const worse = changes.filter(c => c.worse);
   if (worse.length && prefs.notify && 'Notification' in window && Notification.permission === 'granted') {
@@ -699,7 +703,7 @@ function tlCell(li, r, p, i, dep) {
   const lab = p.end ? 'Arrive' : i === 0 ? 'Depart' : `+${Math.floor(p.o / 3600)}:${pad(Math.round(p.o % 3600 / 60))}`;
   const col = w?.st === 'ok' ? HEX[w.lvl] : GREY, tc = w?.st === 'ok' ? TXT[w.lvl] : '#fff';
   const txt = w?.st === 'ok' ? temp(w.temp) : w?.st === 'past' ? 'Past' : '…';
-  return `<button role="listitem" class="${isNow ? 'now' : ''}" data-pt="${li}:${i}" title="${esc(w?.st === 'ok' ? LV[w.lvl] + ': ' + (w.why.join(', ') || WMO[w.code] || '') : 'No forecast yet')}"><b style="background:${col};color:${tc}">${esc(txt)}</b><small>${t ? esc(fmt(t, w?.tz)) : ''}</small><small>${esc(lab)}</small></button>`;
+  return `<button role="listitem" class="${isNow ? 'now' : ''}" data-pt="${li}:${i}" title="${esc(w?.st === 'ok' ? LV[w.lvl] + ': ' + (w.why.join(', ') || WMO[w.code] || '') : 'No forecast yet')}"><b style="background:${col};color:${tc}">${esc(txt)}</b><small>${t ? esc(fmt(t, w?.tz || cur.stops[li].tz)) : ''}</small><small>${esc(lab)}</small></button>`;
 }
 function row(r, p, i, dep, tz0) {
   const w = r.wx?.[i], t = dep == null ? null : dep + p.o * 1000;
