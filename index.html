@@ -136,7 +136,8 @@ label.f{display:flex;flex-direction:column;font-size:13px;color:var(--mute);font
 .chip{font-size:12px;font-weight:800;padding:2px 8px;border-radius:999px;color:#fff;white-space:nowrap}
 .tl{display:flex;align-items:flex-start;gap:4px;overflow-x:auto;padding:12px 0 6px;scroll-snap-type:x proximity}
 .tl button{flex:none;width:66px;min-height:0;padding:0;border:0;background:none;text-align:center;scroll-snap-align:start;font-weight:600}
-.tl b{display:block;height:34px;border-radius:8px;margin-bottom:4px;color:#fff;font-size:13px;line-height:34px}
+.tl b{position:relative;display:block;height:34px;border-radius:8px;margin-bottom:4px;color:#fff;font-size:13px;line-height:34px}
+.tl b i{position:absolute;top:-6px;right:-4px;width:18px;height:18px;border-radius:50%;background:#101418;color:#fff;border:2px solid var(--bg);font:800 11px/14px Manrope,sans-serif;font-style:normal}
 .tl small{display:block;font-size:13px;color:var(--mute);line-height:1.2}
 .tl .now b{outline:3px solid var(--ink);outline-offset:1px}
 .tl .sel b{outline:3px solid #0a5cff;outline-offset:2px}
@@ -184,14 +185,14 @@ dialog textarea{width:100%;height:200px;padding:8px;font:13px/1.4 ui-monospace,m
 <div class="scroll"><table>
 <thead><tr><th>Rating</th><th>Any of these</th></tr></thead>
 <tbody>
-<tr><td><span class="dot" style="background:var(--r)"></span>Severe</td><td>Thunderstorms, freezing rain, heavy snow (≥0.4 in/hr), heavy rain (≥0.3 in/hr), gusts ≥50 mph, visibility under ¼ mile</td></tr>
-<tr><td><span class="dot" style="background:var(--o)"></span>Moderate</td><td>Moderate rain (≥0.1 in/hr), any accumulating snow, freezing drizzle, rain near freezing (ice risk), fog, gusts 35–49 mph, visibility under 1 mile</td></tr>
-<tr><td><span class="dot" style="background:var(--y)"></span>Mild</td><td>Drizzle or light rain, flurries, gusts 25–34 mph, visibility under 3 miles, temperatures below 0 °F or above 105 °F</td></tr>
+<tr><td><span class="dot" style="background:var(--r)"></span>Severe</td><td>Thunderstorms, freezing rain, heavy snow (≥0.4 in/hr), heavy rain (≥0.3 in/hr), gusts ≥50 mph, visibility under ¼ mile, or a National Weather Service warning (winter storm, blizzard, high wind, flood and similar)</td></tr>
+<tr><td><span class="dot" style="background:var(--o)"></span>Moderate</td><td>Moderate rain (≥0.1 in/hr), any accumulating snow, freezing drizzle, rain near freezing (ice risk), fog, gusts 35–49 mph, visibility under 1 mile, or an NWS watch or advisory (winter weather, wind, dense fog and similar)</td></tr>
+<tr><td><span class="dot" style="background:var(--y)"></span>Mild</td><td>Drizzle or light rain, flurries, gusts 25–34 mph, visibility under 3 miles, temperatures below 0 °F or above 105 °F, or another NWS statement</td></tr>
 <tr><td><span class="dot" style="background:var(--g)"></span>Clear</td><td>None of the above (clouds alone don't count)</td></tr>
 </tbody></table></div>
 <p>Forecasts reach about 16 days ahead. Checkpoints further out show grey and fill in automatically as the date gets closer. Forecast models update about once an hour, so auto-refresh checks your chosen routes at most every 30 minutes; Refresh forecasts also updates the alternates.</p>
 </details>
-<p class="foot">Routing: <a href="https://project-osrm.org">OSRM</a> and <a href="https://valhalla1.openstreetmap.de">FOSSGIS Valhalla</a>. Weather: <a href="https://open-meteo.com">Open-Meteo</a>. Places: <a href="https://photon.komoot.io">Photon</a>. Map © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors. Drive times don't include live traffic.</p>
+<p class="foot">Routing: <a href="https://project-osrm.org">OSRM</a> and <a href="https://valhalla1.openstreetmap.de">FOSSGIS Valhalla</a>. Weather: <a href="https://open-meteo.com">Open-Meteo</a>. Warnings: <a href="https://www.weather.gov">National Weather Service</a> (US only, next 4 days; marked ! on the timeline). Places: <a href="https://photon.komoot.io">Photon</a>. Map © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors. Drive times don't include live traffic.</p>
 </section>
 </main>
 
@@ -366,6 +367,23 @@ async function valhalla(a, b, av) {
   });
 }
 
+/* ---------- National Weather Service alerts ---------- */
+const NOT_ROAD = /marine|coastal|beach|rip current|high surf|small craft|gale|hurricane force wind|^storm warning|lakeshore|lake wind|air quality|air stagnation|red flag|fire weather|frost|freeze|hydrologic outlook|low water|brisk wind|hazardous seas|heavy freezing spray|ashfall|test/i;
+function alertLevel(pr) {
+  const e = pr.event || '';
+  if (pr.severity === 'Extreme' || /warning$/i.test(e) || /emergency/i.test(e)) return 3;
+  if (/watch$|advisory$/i.test(e)) return 2;
+  return 1;
+}
+async function alertsAt(lat, lon) {
+  const j = await getJSON(`https://api.weather.gov/alerts/active?status=actual&point=${lat.toFixed(4)},${lon.toFixed(4)}`, 15000);
+  return (j.features || []).map(f => f.properties).filter(pr => pr && pr.event && !NOT_ROAD.test(pr.event) && pr.messageType !== 'Cancel').map(pr => ({
+    event: pr.event, headline: pr.headline || '', l: alertLevel(pr),
+    on: Date.parse(pr.onset || pr.effective || pr.sent) || 0, ends: Date.parse(pr.ends || pr.expires) || null
+  }));
+}
+async function pool(items, n, fn) { let i = 0; await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; await fn(items[k]); } })); }
+
 const routeCache = new Map();
 async function findRoutes(a, b, av, key) {
   if (routeCache.has(key)) return JSON.parse(JSON.stringify(routeCache.get(key)));
@@ -396,7 +414,8 @@ const CODE_LV = { 95: [3, 'Thunderstorms'], 96: [3, 'Thunderstorms with hail'], 
   61: [1, 'Light rain'], 80: [1, 'Rain showers'], 51: [1, 'Drizzle'], 53: [1, 'Drizzle'], 55: [1, 'Drizzle'] };
 const th = (us, si) => U() ? si : us;
 function explain(w) {
-  const out = [], add = (l, label, detail) => { if (!out.some(x => x.label === label)) out.push({ l, label, detail }); };
+  const out = [], add = (l, label, detail, nws) => { if (!out.some(x => x.label === label)) out.push({ l, label, detail, nws }); };
+  (w.alerts || []).forEach(a => add(a.l, a.event, `Official National Weather Service alert covering this spot${a.ends ? ` until ${fmt(a.ends, w.tz, true)}` : ''}.${a.headline ? ' ' + a.headline : ''}`, true));
   const c = CODE_LV[w.code];
   if (c) add(c[0], c[1], `The forecast model calls for ${(WMO[w.code] || c[1]).toLowerCase()} during this hour.`);
   const sn = w.snow || 0, pr = w.prcp || 0, g = w.gust, v = w.vis, t = w.temp;
@@ -653,6 +672,26 @@ async function refreshWx(manual, inPlan) {
       });
     } catch (e) { failed += ch.length; lastErr = e.message; ch.forEach(j => j.r.wxNew[j.i] = j.r.wx?.[j.i] || { st: 'pending' }); }
   }
+  // official NWS warnings for checkpoints in the next 4 days (US only)
+  let alertFail = false;
+  const near = jobs.filter(j => j.t <= now + 4 * 864e5 && j.r.wxNew[j.i]?.st === 'ok' && j.p.lat > 17 && j.p.lat < 72 && j.p.lon < -64 && j.p.lon > -180);
+  if (near.length) {
+    setStatus('Checking National Weather Service warnings…');
+    const groups = new Map();
+    near.forEach(j => { const k = j.p.lat.toFixed(2) + ',' + j.p.lon.toFixed(2); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(j); });
+    let ok = 0;
+    await pool([...groups.values()], 4, async g => {
+      try {
+        const al = await alertsAt(g[0].p.lat, g[0].p.lon); ok++;
+        g.forEach(j => {
+          const w = j.r.wxNew[j.i], hit = al.filter(a => j.t >= a.on - HALF * 1000 && (a.ends == null || j.t <= a.ends));
+          w.alerts = hit.map(a => ({ event: a.event, headline: a.headline, l: a.l, ends: a.ends }));
+          Object.assign(w, rate(w));
+        });
+      } catch (e) { if (!/404|400/.test(e.message)) alertFail = true; }
+    });
+    if (!ok && groups.size) alertFail = true;
+  }
   if (cur.id !== tripId) { busy = false; return; }
   const changes = [];
   cur.legs.forEach((L, li) => L.routes.forEach((r, ri) => {
@@ -667,7 +706,8 @@ async function refreshWx(manual, inPlan) {
   }));
   cur.checked = Date.now(); cur.changes = changes.length ? { at: cur.checked, list: changes } : (manual ? null : cur.changes);
   save(); busy = false;
-  setStatus(failed ? `Weather service problem for ${failed} checkpoints (${lastErr}). Showing the last forecast for those.` : (full ? '' : 'Auto-refresh checked your chosen routes; tap Refresh forecasts to also update alternates.'));
+  if (alertFail && !failed) { setStatus('Forecasts updated, but National Weather Service warnings could not be checked this time.'); }
+  else setStatus(failed ? `Weather service problem for ${failed} checkpoints (${lastErr}). Showing the last forecast for those.` : (full ? '' : 'Auto-refresh checked your chosen routes; tap Refresh forecasts to also update alternates.'));
   render();
   const worse = changes.filter(c => c.worse), better = changes.filter(c => !c.worse);
   if (changes.length && prefs.notify && 'Notification' in window && Notification.permission === 'granted') {
@@ -746,7 +786,7 @@ function tlCell(li, r, p, i, dep) {
   const col = w?.st === 'ok' ? HEX[w.lvl] : GREY, tc = w?.st === 'ok' ? TXT[w.lvl] : '#fff';
   const txt = w?.st === 'ok' ? temp(w.temp) : w?.st === 'past' ? 'Past' : '…';
   const on = openPt && openPt.li === li && openPt.i === i;
-  return `<button role="listitem" class="${isNow ? 'now' : ''}${on ? ' sel' : ''}" aria-pressed="${on}" aria-controls="ptd${li}" data-pt="${li}:${i}" title="${esc(w?.st === 'ok' ? LV[w.lvl] + ': ' + (w.why.join(', ') || WMO[w.code] || '') : 'No forecast yet')}"><b style="background:${col};color:${tc}">${esc(txt)}</b><small>${t ? esc(fmt(t, w?.tz || cur.stops[li].tz)) : ''}</small><small>${esc(lab)}</small></button>`;
+  return `<button role="listitem" class="${isNow ? 'now' : ''}${on ? ' sel' : ''}" aria-pressed="${on}" aria-controls="ptd${li}" data-pt="${li}:${i}" title="${esc(w?.st === 'ok' ? LV[w.lvl] + ': ' + (w.why.join(', ') || WMO[w.code] || '') : 'No forecast yet')}"><b style="background:${col};color:${tc}">${esc(txt)}${w?.alerts?.length ? '<i aria-label="National Weather Service alert">!</i>' : ''}</b><small>${t ? esc(fmt(t, w?.tz || cur.stops[li].tz)) : ''}</small><small>${esc(lab)}</small></button>`;
 }
 function row(r, p, i, dep, tz0) {
   const w = r.wx?.[i], t = dep == null ? null : dep + p.o * 1000;
@@ -804,9 +844,10 @@ function detailHTML(li, i) {
   } else {
     const ex = explain(w);
     h += `<h4>Why it's ${LV[w.lvl].toLowerCase()}</h4>`;
-    h += ex.length ? `<ul class="why">${ex.map(x => `<li><span class="dot" style="background:${HEX[x.l]}"></span><div><b>${esc(x.label)}</b> <span class="lv">${LV[x.l]}</span><br>${esc(x.detail)}</div></li>`).join('')}</ul>`
+    h += ex.length ? `<ul class="why">${ex.map(x => `<li><span class="dot" style="background:${HEX[x.l]}"></span><div><b>${esc(x.label)}</b> <span class="lv">${x.nws ? 'NWS · ' : ''}${LV[x.l]}</span><br>${esc(x.detail)}</div></li>`).join('')}</ul>`
       : `<p>Nothing here reaches a hazard threshold: ${esc((WMO[w.code] || 'dry').toLowerCase())}, gusts to ${esc(wind(w.gust))}, visibility ${esc(visT(w.vis))}.</p>`;
     if (ex.length > 1) h += `<p class="mut">The checkpoint is rated by the highest level on this list.</p>`;
+    if (w.alerts?.length) h += `<p><a href="https://forecast.weather.gov/MapClick.php?lat=${p.lat.toFixed(4)}&lon=${p.lon.toFixed(4)}">Read the full alert on weather.gov</a></p>`;
     const rows = [['Conditions', WMO[w.code] || '–'], ['Temperature', temp(w.temp)], ['Precipitation', `${rain(w.prcp)} per hour`], ['Chance of precipitation', w.pp != null ? w.pp + '%' : '–'],
       ['Snowfall', w.snow ? `${snowA(w.snow)} per hour` : 'None'], ['Wind', wind(w.wind)], ['Gusts', wind(w.gust)], ['Visibility', visT(w.vis)]];
     h += `<h4>Forecast</h4><dl class="fc">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>`;
