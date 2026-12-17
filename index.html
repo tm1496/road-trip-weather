@@ -132,6 +132,7 @@ label.f{display:flex;flex-direction:column;font-size:13px;color:var(--mute);font
 .opt input{width:20px;height:20px;min-height:0;accent-color:var(--ink);grid-row:span 2}
 .opt .t{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline}
 .opt .via{color:var(--mute);font-size:14px}
+.opt .old{color:var(--o);font-weight:700}
 .tag{font-size:12px;font-weight:800;padding:2px 8px;border-radius:999px;background:var(--acc);color:#101418}
 .chip{font-size:12px;font-weight:800;padding:2px 8px;border-radius:999px;color:#fff;white-space:nowrap}
 .tl{display:flex;align-items:flex-start;gap:4px;overflow-x:auto;padding:12px 0 6px;scroll-snap-type:x proximity}
@@ -644,10 +645,13 @@ async function refreshWx(manual, inPlan) {
   const jobs = [];
   cur.legs.forEach((L, li) => {
     const dep = depMs(li);
+    const A = cur.stops[li], B = cur.stops[li + 1];
     L.routes.forEach((r, ri) => {
-      const prev = r.wx || [];
-      if (!full && ri !== L.sel) { r.wxNew = prev; return; }
-      r.wxNew = [];
+      const prev = r.wx || [], first = r.pts[0], last = r.pts[r.pts.length - 1];
+      if (A.lat != null) { first.lat = A.lat; first.lon = A.lon; }
+      if (B.lat != null) { last.lat = B.lat; last.lon = B.lon; }
+      if (!full && ri !== L.sel && r.checked && now - r.checked < 2 * 36e5) { r.wxNew = prev; return; }
+      r.wxNew = []; r.checkedNew = now;
       r.pts.forEach((p, i) => {
         if (dep == null) { r.wxNew[i] = { st: 'pending' }; return; }
         const t = dep + p.o * 1000, old = prev[i]?.lvl;
@@ -696,6 +700,7 @@ async function refreshWx(manual, inPlan) {
   const changes = [];
   cur.legs.forEach((L, li) => L.routes.forEach((r, ri) => {
     r.wx = r.wxNew; delete r.wxNew;
+    if (r.checkedNew) { r.checked = r.checkedNew; delete r.checkedNew; }
     if (ri !== L.sel) return;
     r.wx.forEach((w, i) => {
       if (w.st === 'ok' && w.prev != null && w.prev !== w.lvl) {
@@ -707,7 +712,7 @@ async function refreshWx(manual, inPlan) {
   cur.checked = Date.now(); cur.changes = changes.length ? { at: cur.checked, list: changes } : (manual ? null : cur.changes);
   save(); busy = false;
   if (alertFail && !failed) { setStatus('Forecasts updated, but National Weather Service warnings could not be checked this time.'); }
-  else setStatus(failed ? `Weather service problem for ${failed} checkpoints (${lastErr}). Showing the last forecast for those.` : (full ? '' : 'Auto-refresh checked your chosen routes; tap Refresh forecasts to also update alternates.'));
+  else setStatus(failed ? `Weather service problem for ${failed} checkpoints (${lastErr}). Showing the last forecast for those.` : (full ? '' : 'Auto-refresh updated your chosen routes. Alternates update every 2 hours, or now with Refresh forecasts.'));
   render();
   const worse = changes.filter(c => c.worse), better = changes.filter(c => !c.worse);
   if (changes.length && prefs.notify && 'Notification' in window && Notification.permission === 'granted') {
@@ -755,7 +760,7 @@ function render() {
       <p class="sub">${dep != null ? `Depart ${esc(fmt(dep, a.tz, true))} · arrive ${esc(fmt(dep + r.dur * 1000, b.tz, true))}` : 'Set a departure date'}</p>
       <div class="opts">${L.routes.map((x, ri) => `
         <label class="opt"><input type="radio" name="leg${li}" value="${ri}"${ri === L.sel ? ' checked' : ''}>
-          <span class="t"><b>${esc(fmtDur(x.dur))}</b><span>${esc(dist(x.dist))}</span>${ri === 0 ? '<span class="tag">Fastest</span>' : `<span class="via">+${esc(fmtDur(x.dur - fast))}</span>`}${chip(worst(x))}<span class="via">${x.via ? 'via ' + esc(x.via) : 'Route ' + (ri + 1)}</span></span>
+          <span class="t"><b>${esc(fmtDur(x.dur))}</b><span>${esc(dist(x.dist))}</span>${ri === 0 ? '<span class="tag">Fastest</span>' : `<span class="via">+${esc(fmtDur(x.dur - fast))}</span>`}${chip(worst(x))}<span class="via">${x.via ? 'via ' + esc(x.via) : 'Route ' + (ri + 1)}</span>${x.checked && cur.checked && x.checked < cur.checked - 60000 ? `<span class="via old">Forecast from ${esc(fmt(x.checked, LOCALTZ))}</span>` : ''}</span>
           ${bar(x)}
         </label>`).join('')}</div>
       <p class="tip">Tap any time below for its forecast and what's driving the rating.</p>
